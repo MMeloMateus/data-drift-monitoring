@@ -50,6 +50,26 @@ O design completo está em [`docs/design/2026-12-06-design.md`](docs/design/2026
 | `monitor_safras` | Base com uma única foto: analisa a evolução das features ao longo das safras. |
 | `add_observation` | Registra um evento histórico (ex.: troca de fornecedor) que explica um drift. |
 
+## Arquitetura do código
+
+`api.py` é a interface pública do pacote (as funções acima) e coordena as etapas; cada
+um dos demais módulos executa uma única etapa:
+
+```
+monitor_snapshots / monitor_safras  ──►  _run  [api.py]
+   1. validações ............ api.py, sensitive_columns.py, traffic_light.py
+   2. estatísticas .......... profiling.py      (única leitura completa da base, no Spark)
+   3. comparação ............ comparison.py     (referência, PSI, variações, perda de ids)
+   4. semáforo .............. traffic_light.py  (verde / amarelo / vermelho)
+   5. gravação .............. storage.py        (tabelas Delta ou Parquet, CSVs)
+   6. relatório ............. report.py         (HTML, Python puro)
+```
+
+Somente agregados (contagens, médias, quantis, proporções) saem do Spark; nenhum id ou
+coluna sensível chega às tabelas ou ao HTML. A árvore completa de chamadas, a
+responsabilidade de cada módulo e onde alterar cada coisa estão em
+[`docs/arquitetura_do_codigo.md`](docs/arquitetura_do_codigo.md).
+
 ## O que o projeto usa
 
 | Item | Uso |
