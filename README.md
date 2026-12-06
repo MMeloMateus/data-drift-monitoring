@@ -90,12 +90,13 @@ gráficos; para tê-los, basta `%pip install plotly`. Requer Databricks Runtime 
 ## Uso no Databricks
 
 O passo a passo completo (permissões, Job disparado por atualização da tabela, consultas
-SQL e sala do Genie) está no [guia de uso no Databricks](docs/guia_databricks.md).
+SQL e sala do Genie) está no [guia de uso no Databricks](docs/guia_databricks.md), que
+cobre as duas formas de instalação:
 
-Há duas formas de uso: **Git folder** (abaixo) ou **copiar e colar**, para quem não tem
-acesso a Git folders. Para a segunda, siga o
-[guia de copiar e colar](docs/guia_copiar_e_colar.md): todo o pacote está num único
-arquivo, [`dist/drift_monitor_standalone.py`](dist/drift_monitor_standalone.py).
+| Forma | Quando usar | Como |
+|---|---|---|
+| **Com Git folder** | o workspace permite Git folders | clonar o repositório (seção abaixo) |
+| **Sem Git folder** | sem acesso a Git folders ou sem permissão para instalar pacotes | colar [`dist/drift_monitor_standalone.py`](dist/drift_monitor_standalone.py) numa célula, ou importá-lo como notebook e usar `%run`; ver o [guia de copiar e colar](docs/guia_copiar_e_colar.md) |
 
 ### Com Git folder
 

@@ -4,8 +4,8 @@ Este guia descreve, passo a passo, como colocar o `drift_monitor` em operação 
 Databricks: da primeira execução com dados sintéticos até o Job que roda após cada carga e
 a consulta dos resultados no Genie.
 
-Para quem não tem acesso a Git folders, o passo 2 tem uma alternativa, detalhada em
-[`guia_copiar_e_colar.md`](guia_copiar_e_colar.md).
+O guia cobre os dois caminhos de instalação: **com Git folder** e **sem Git folder**
+(copiar e colar um único arquivo). Ver passo 2 e, para o Job, o passo 6.
 
 ## 1. Pré-requisitos
 
@@ -40,8 +40,24 @@ sys.path.append("/Workspace/Users/<seu_usuario>/data-drift-monitoring")
 from drift_monitor import monitor_snapshots, monitor_safras, add_observation
 ```
 
-**Sem Git folder.** Cole o conteúdo de `dist/drift_monitor_standalone.py` numa célula e
-execute-a. As mesmas funções ficam disponíveis no notebook.
+**Sem Git folder (copiar e colar).** Todo o pacote está num único arquivo,
+`dist/drift_monitor_standalone.py`, que dispensa Git folder e instalação no cluster:
+
+1. no GitHub, abra o arquivo, clique em **Raw** e copie todo o conteúdo;
+2. no Databricks, cole o conteúdo numa célula de notebook e execute-a: as funções
+   `monitor_snapshots`, `monitor_safras`, `add_observation` e `make_credit_data` passam a
+   existir no notebook;
+3. alternativa recomendada para uso recorrente: importe o arquivo como notebook
+   (*Workspace → Import → File*), por exemplo em `/Shared/drift_monitor_standalone`, e,
+   em cada notebook que usar o monitor, execute numa célula própria:
+
+```python
+%run /Shared/drift_monitor_standalone
+```
+
+Os demais passos deste guia valem para os dois caminhos; onde houver diferença, ela está
+indicada. Detalhes adicionais (bibliotecas, ambiente sem `plotly`) estão em
+[`guia_copiar_e_colar.md`](guia_copiar_e_colar.md).
 
 Para ter gráficos no HTML, execute antes, numa célula própria: `%pip install plotly`.
 
@@ -153,6 +169,17 @@ contrário, as observações não aparecem no relatório.
 
 O notebook do Job imprime ao final o `run_id`, a quantidade de vermelhos e o caminho do
 relatório.
+
+**Job sem Git folder.** O notebook `notebooks/job_monitor_snapshots.py` importa o pacote a
+partir do Git folder. Sem Git folder:
+
+1. importe `dist/drift_monitor_standalone.py` como notebook (passo 2), por exemplo em
+   `/Shared/drift_monitor_standalone`;
+2. importe também `notebooks/job_monitor_snapshots.py` (*Workspace → Import → File*);
+3. nesse notebook do Job, apague apenas as duas linhas `sys.path.append(...)` e
+   `from drift_monitor import monitor_snapshots` e insira, antes dessa célula, uma célula
+   nova contendo somente `%run /Shared/drift_monitor_standalone`;
+4. crie o Job apontando para esse notebook, com os mesmos parâmetros da tabela acima.
 
 ## 7. Consultar os resultados
 
