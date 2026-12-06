@@ -55,7 +55,7 @@ def _numeric_stats(df: DataFrame, numeric: list[str], binned: dict[str, str]) ->
     stacked = df.select(*KEYS, F.explode(rows).alias("s")).select(*KEYS, "s.feature", "s.x")
     stats = stacked.groupBy(*KEYS, "feature").agg(
         F.count(F.lit(1)).alias("n"),
-        (100.0 * (1 - F.count("x") / F.count(F.lit(1)))).alias("null_pct"),
+        (1 - F.count("x") / F.count(F.lit(1))).alias("null_pct"),
         F.mean("x").alias("mean"),
         F.stddev("x").alias("std"),
         F.percentile_approx("x", list(QUANTILES.values())).alias("q"),

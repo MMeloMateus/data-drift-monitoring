@@ -34,7 +34,7 @@ def _value(result, **filters):
 
 def test_numeric_stats(result):
     assert _value(result, safra="2024-01", feature="renda", bin=None, metric="n") == 4
-    assert _value(result, safra="2024-01", feature="renda", bin=None, metric="null_pct") == pytest.approx(25.0)
+    assert _value(result, safra="2024-01", feature="renda", bin=None, metric="null_pct") == pytest.approx(0.25)
     assert _value(result, safra="2024-01", feature="renda", bin=None, metric="mean") == pytest.approx(2000.0)
 
 
