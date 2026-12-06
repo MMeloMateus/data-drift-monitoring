@@ -61,6 +61,7 @@ def monitor_snapshots(
     output_catalog: str | None = None,
     output_schema: str | None = None,
     table_prefix: str | None = None,
+    output_tables: dict[str, str] | None = None,
     output_dir: str | None = None,
     local_tables_dir: str | None = None,
 ) -> MonitorResult:
@@ -79,11 +80,16 @@ def monitor_snapshots(
         reference: ``"previous"`` (padrão, foto anterior), ``"first"`` ou uma data de foto.
         thresholds: limites do semáforo (ver ``traffic_light``).
         min_group_size: grupos menores que isso são suprimidos nas saídas.
-        output_catalog, output_schema, table_prefix: destino das tabelas Delta (juntos).
+        output_catalog, output_schema, table_prefix: destino das tabelas Delta (juntos):
+            ``<output_catalog>.<output_schema>.<table_prefix>_<tabela>``.
+        output_tables: nome completo (``catalogo.esquema.tabela``) de tabelas específicas,
+            que substitui o padrão acima. Ex.: ``{"observations": "risco.governanca.drift_obs"}``.
+            Sem ``output_catalog``/``output_schema``/``table_prefix``, informe as quatro
+            tabelas (``runs``, ``metrics``, ``semaforo``, ``observations``).
         output_dir: pasta onde ``report.html`` e os CSVs são gravados.
         local_tables_dir: **somente para testes locais**. Grava as quatro tabelas como
-            Parquet em ``<local_tables_dir>/<catalog>.<schema>.<prefix>_<tabela>/`` em vez
-            de tabelas Delta. Exige ``output_catalog``, ``output_schema`` e ``table_prefix``.
+            Parquet em ``<local_tables_dir>/<nome completo da tabela>/`` em vez de tabelas
+            Delta. Exige o destino das tabelas.
     """
     return _run(**locals(), mode="snapshots")
 
@@ -104,6 +110,7 @@ def monitor_safras(
     output_catalog: str | None = None,
     output_schema: str | None = None,
     table_prefix: str | None = None,
+    output_tables: dict[str, str] | None = None,
     output_dir: str | None = None,
     local_tables_dir: str | None = None,
 ) -> MonitorResult:
@@ -119,20 +126,26 @@ def add_observation(
     text: str,
     author: str,
     monitor_name: str,
-    output_catalog: str,
-    output_schema: str,
-    table_prefix: str,
+    output_catalog: str | None = None,
+    output_schema: str | None = None,
+    table_prefix: str | None = None,
     feature: str | None = None,
     safra: str | None = None,
     snapshot: str | None = None,
     local_tables_dir: str | None = None,
+    output_tables: dict[str, str] | None = None,
 ) -> None:
     """Registra uma observação (evento histórico) que ajuda a explicar um drift.
 
-    ``local_tables_dir`` tem o mesmo significado de ``monitor_snapshots`` (modo de teste).
+    O destino segue as mesmas regras de ``monitor_snapshots``: use os mesmos
+    ``output_catalog``, ``output_schema``, ``table_prefix`` e ``output_tables`` do monitor,
+    para que a observação apareça no relatório. ``local_tables_dir`` é o modo de teste.
     """
     spark = SparkSession.getActiveSession()
-    names = storage.table_names(output_catalog, output_schema, table_prefix)
+    names = storage.table_names(output_catalog, output_schema, table_prefix, output_tables)
+    if not names:
+        raise ValueError("Informe o destino das tabelas (output_catalog, output_schema e table_prefix, "
+                         "ou output_tables).")
     storage.ensure_tables(spark, names, local_tables_dir)
     row = pd.DataFrame([{
         "observation_id": str(uuid.uuid4()), "created_ts": _utc_now(), "monitor_name": monitor_name,
@@ -178,10 +191,11 @@ def _run(**p) -> MonitorResult:
     p["features"] = list(dict.fromkeys([*p["features"], *p["binned"]]))
     p["categorical"], p["sensitive_cols"] = list(p["categorical"]), list(p["sensitive_cols"])
     thresholds = validate_thresholds(p["thresholds"])
-    names = storage.table_names(p["output_catalog"], p["output_schema"], p["table_prefix"])
+    names = storage.table_names(p["output_catalog"], p["output_schema"], p["table_prefix"], p["output_tables"])
     local_dir = p["local_tables_dir"]
     if local_dir and not names:
-        raise ValueError("local_tables_dir exige output_catalog, output_schema e table_prefix.")
+        raise ValueError("local_tables_dir exige o destino das tabelas (output_catalog, output_schema "
+                         "e table_prefix, ou output_tables).")
 
     source = p["df"] if isinstance(p["df"], str) else None
     df = SparkSession.getActiveSession().table(source) if source else p["df"]

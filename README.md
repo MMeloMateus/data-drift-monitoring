@@ -89,6 +89,9 @@ gráficos; para tê-los, basta `%pip install plotly`. Requer Databricks Runtime 
 
 ## Uso no Databricks
 
+O passo a passo completo (permissões, Job disparado por atualização da tabela, consultas
+SQL e sala do Genie) está no [guia de uso no Databricks](docs/guia_databricks.md).
+
 Há duas formas de uso: **Git folder** (abaixo) ou **copiar e colar**, para quem não tem
 acesso a Git folders. Para a segunda, siga o
 [guia de copiar e colar](docs/guia_copiar_e_colar.md): todo o pacote está num único
@@ -129,7 +132,9 @@ tarefa de um Job (parâmetros por widgets). Os notebooks `01_demo_snapshots.py` 
 
 ## Saídas
 
-**Tabelas Delta** (`<output_catalog>.<output_schema>.<table_prefix>_<tabela>`):
+**Tabelas Delta** (`<output_catalog>.<output_schema>.<table_prefix>_<tabela>`; para gravar
+alguma tabela em outro catálogo ou esquema, use `output_tables`, ex.:
+`output_tables={"observations": "risco.governanca.drift_observacoes"}`):
 
 | Tabela | Conteúdo |
 |---|---|

@@ -2,6 +2,13 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.5.0] - 2026-12-06
+
+### Adicionado
+- `output_tables`: nome completo (`catalogo.esquema.tabela`) por tabela, para gravar cada tabela no esquema desejado.
+- Widget `output_tables_json` no notebook do Job.
+- Guia de uso no Databricks (`docs/guia_databricks.md`).
+
 ## [0.4.0] - 2026-12-06
 
 ### Alterado

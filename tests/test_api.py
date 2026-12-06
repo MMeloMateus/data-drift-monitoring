@@ -122,6 +122,21 @@ def test_tables_simulated_as_parquet(data, tmp_path):
     assert "Troca de fornecedor." in html
 
 
+def test_output_tables_send_table_to_other_schema(data, tmp_path):
+    from drift_monitor import add_observation
+
+    tables = {"output_catalog": "risco", "output_schema": "monitoring", "table_prefix": "teste",
+              "output_tables": {"observations": "risco.governanca.drift_obs"}, "local_tables_dir": str(tmp_path)}
+    add_observation("Evento no outro esquema.", "teste", "outro_esquema", feature="idade", **tables)
+    result = monitor_safras(data.where("dt_foto = '2025-01-05'"), "outro_esquema", "safra", ["idade"],
+                            output_dir=str(tmp_path / "out"), **tables)
+
+    assert "risco.governanca.drift_obs" in os.listdir(tmp_path)
+    assert "risco.monitoring.teste_observations" not in os.listdir(tmp_path)
+    html = open(os.path.join(result.report_path, "report.html"), encoding="utf-8").read()
+    assert "Evento no outro esquema." in html
+
+
 def test_local_tables_dir_requires_table_names(data, tmp_path):
     with pytest.raises(ValueError, match="local_tables_dir"):
         monitor_safras(data, "teste", "safra", ["renda"], local_tables_dir=str(tmp_path))

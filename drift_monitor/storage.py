@@ -92,26 +92,52 @@ TABLE_COMMENTS = {
 }
 
 
-def table_names(catalog: str | None, schema: str | None, prefix: str | None) -> dict[str, str] | None:
-    """Monta ``<catalog>.<schema>.<prefix>_<tabela>`` para as quatro tabelas.
+def table_names(
+    catalog: str | None,
+    schema: str | None,
+    prefix: str | None,
+    output_tables: dict[str, str] | None = None,
+) -> dict[str, str] | None:
+    """Monta o nome completo das quatro tabelas.
+
+    O padrão é ``<catalog>.<schema>.<prefix>_<tabela>``. ``output_tables`` define o nome
+    completo (``catalogo.esquema.tabela``) de tabelas específicas, por exemplo para gravar
+    ``observations`` num esquema diferente. Sem ``catalog``/``schema``/``prefix``,
+    ``output_tables`` precisa trazer as quatro tabelas.
 
     Returns:
         ``{"runs": ..., "metrics": ..., "semaforo": ..., "observations": ...}``, ou
-        ``None`` se os três parâmetros forem omitidos.
+        ``None`` se nenhum destino for informado.
 
     Raises:
-        ValueError: só parte dos parâmetros informada, ou identificador inválido.
+        ValueError: só parte dos parâmetros informada, tabela desconhecida ou
+            identificador inválido.
     """
+    output_tables = dict(output_tables or {})
+    unknown = set(output_tables) - set(TABLES)
+    if unknown:
+        raise ValueError(f"output_tables: tabelas desconhecidas {sorted(unknown)}; use {list(TABLES)}.")
+    for table, full_name in output_tables.items():
+        if len(full_name.split(".")) != 3 or not all(IDENTIFIER.match(p) for p in full_name.split(".")):
+            raise ValueError(f"output_tables['{table}']='{full_name}' inválido: use catalogo.esquema.tabela, "
+                             "só com letras minúsculas, números e '_'.")
+
     parts = {"output_catalog": catalog, "output_schema": schema, "table_prefix": prefix}
     given = [v is not None for v in parts.values()]
     if not any(given):
-        return None
+        if not output_tables:
+            return None
+        missing = [t for t in TABLES if t not in output_tables]
+        if missing:
+            raise ValueError(f"output_tables sem {missing}: informe as quatro tabelas ou "
+                             "output_catalog, output_schema e table_prefix.")
+        return {t: output_tables[t] for t in TABLES}
     if not all(given):
         raise ValueError("Informe output_catalog, output_schema e table_prefix juntos (ou nenhum deles).")
     for name, value in parts.items():
         if not IDENTIFIER.match(value):
             raise ValueError(f"{name}='{value}' inválido: use só letras minúsculas, números e '_'.")
-    return {t: f"{catalog}.{schema}.{prefix}_{t}" for t in TABLES}
+    return {t: output_tables.get(t, f"{catalog}.{schema}.{prefix}_{t}") for t in TABLES}
 
 
 def create_table_sql(table: str, full_name: str) -> str:

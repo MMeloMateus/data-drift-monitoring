@@ -1,6 +1,6 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # drift_monitor (versão copiar e colar) · v0.4.0
+# MAGIC # drift_monitor (versão copiar e colar) · v0.5.0
 # MAGIC
 # MAGIC Arquivo **gerado automaticamente** por `scripts/build_standalone.py`. Não edite à mão:
 # MAGIC altere o pacote `drift_monitor/` e gere de novo.
@@ -14,7 +14,7 @@
 
 # COMMAND ----------
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 import html
 import json
@@ -702,26 +702,52 @@ TABLE_COMMENTS = {
 }
 
 
-def table_names(catalog: str | None, schema: str | None, prefix: str | None) -> dict[str, str] | None:
-    """Monta ``<catalog>.<schema>.<prefix>_<tabela>`` para as quatro tabelas.
+def table_names(
+    catalog: str | None,
+    schema: str | None,
+    prefix: str | None,
+    output_tables: dict[str, str] | None = None,
+) -> dict[str, str] | None:
+    """Monta o nome completo das quatro tabelas.
+
+    O padrão é ``<catalog>.<schema>.<prefix>_<tabela>``. ``output_tables`` define o nome
+    completo (``catalogo.esquema.tabela``) de tabelas específicas, por exemplo para gravar
+    ``observations`` num esquema diferente. Sem ``catalog``/``schema``/``prefix``,
+    ``output_tables`` precisa trazer as quatro tabelas.
 
     Returns:
         ``{"runs": ..., "metrics": ..., "semaforo": ..., "observations": ...}``, ou
-        ``None`` se os três parâmetros forem omitidos.
+        ``None`` se nenhum destino for informado.
 
     Raises:
-        ValueError: só parte dos parâmetros informada, ou identificador inválido.
+        ValueError: só parte dos parâmetros informada, tabela desconhecida ou
+            identificador inválido.
     """
+    output_tables = dict(output_tables or {})
+    unknown = set(output_tables) - set(TABLES)
+    if unknown:
+        raise ValueError(f"output_tables: tabelas desconhecidas {sorted(unknown)}; use {list(TABLES)}.")
+    for table, full_name in output_tables.items():
+        if len(full_name.split(".")) != 3 or not all(IDENTIFIER.match(p) for p in full_name.split(".")):
+            raise ValueError(f"output_tables['{table}']='{full_name}' inválido: use catalogo.esquema.tabela, "
+                             "só com letras minúsculas, números e '_'.")
+
     parts = {"output_catalog": catalog, "output_schema": schema, "table_prefix": prefix}
     given = [v is not None for v in parts.values()]
     if not any(given):
-        return None
+        if not output_tables:
+            return None
+        missing = [t for t in TABLES if t not in output_tables]
+        if missing:
+            raise ValueError(f"output_tables sem {missing}: informe as quatro tabelas ou "
+                             "output_catalog, output_schema e table_prefix.")
+        return {t: output_tables[t] for t in TABLES}
     if not all(given):
         raise ValueError("Informe output_catalog, output_schema e table_prefix juntos (ou nenhum deles).")
     for name, value in parts.items():
         if not IDENTIFIER.match(value):
             raise ValueError(f"{name}='{value}' inválido: use só letras minúsculas, números e '_'.")
-    return {t: f"{catalog}.{schema}.{prefix}_{t}" for t in TABLES}
+    return {t: output_tables.get(t, f"{catalog}.{schema}.{prefix}_{t}") for t in TABLES}
 
 
 def create_table_sql(table: str, full_name: str) -> str:
@@ -1191,6 +1217,7 @@ def monitor_snapshots(
     output_catalog: str | None = None,
     output_schema: str | None = None,
     table_prefix: str | None = None,
+    output_tables: dict[str, str] | None = None,
     output_dir: str | None = None,
     local_tables_dir: str | None = None,
 ) -> MonitorResult:
@@ -1209,11 +1236,16 @@ def monitor_snapshots(
         reference: ``"previous"`` (padrão, foto anterior), ``"first"`` ou uma data de foto.
         thresholds: limites do semáforo (ver ``traffic_light``).
         min_group_size: grupos menores que isso são suprimidos nas saídas.
-        output_catalog, output_schema, table_prefix: destino das tabelas Delta (juntos).
+        output_catalog, output_schema, table_prefix: destino das tabelas Delta (juntos):
+            ``<output_catalog>.<output_schema>.<table_prefix>_<tabela>``.
+        output_tables: nome completo (``catalogo.esquema.tabela``) de tabelas específicas,
+            que substitui o padrão acima. Ex.: ``{"observations": "risco.governanca.drift_obs"}``.
+            Sem ``output_catalog``/``output_schema``/``table_prefix``, informe as quatro
+            tabelas (``runs``, ``metrics``, ``semaforo``, ``observations``).
         output_dir: pasta onde ``report.html`` e os CSVs são gravados.
         local_tables_dir: **somente para testes locais**. Grava as quatro tabelas como
-            Parquet em ``<local_tables_dir>/<catalog>.<schema>.<prefix>_<tabela>/`` em vez
-            de tabelas Delta. Exige ``output_catalog``, ``output_schema`` e ``table_prefix``.
+            Parquet em ``<local_tables_dir>/<nome completo da tabela>/`` em vez de tabelas
+            Delta. Exige o destino das tabelas.
     """
     return _run(**locals(), mode="snapshots")
 
@@ -1234,6 +1266,7 @@ def monitor_safras(
     output_catalog: str | None = None,
     output_schema: str | None = None,
     table_prefix: str | None = None,
+    output_tables: dict[str, str] | None = None,
     output_dir: str | None = None,
     local_tables_dir: str | None = None,
 ) -> MonitorResult:
@@ -1249,20 +1282,26 @@ def add_observation(
     text: str,
     author: str,
     monitor_name: str,
-    output_catalog: str,
-    output_schema: str,
-    table_prefix: str,
+    output_catalog: str | None = None,
+    output_schema: str | None = None,
+    table_prefix: str | None = None,
     feature: str | None = None,
     safra: str | None = None,
     snapshot: str | None = None,
     local_tables_dir: str | None = None,
+    output_tables: dict[str, str] | None = None,
 ) -> None:
     """Registra uma observação (evento histórico) que ajuda a explicar um drift.
 
-    ``local_tables_dir`` tem o mesmo significado de ``monitor_snapshots`` (modo de teste).
+    O destino segue as mesmas regras de ``monitor_snapshots``: use os mesmos
+    ``output_catalog``, ``output_schema``, ``table_prefix`` e ``output_tables`` do monitor,
+    para que a observação apareça no relatório. ``local_tables_dir`` é o modo de teste.
     """
     spark = SparkSession.getActiveSession()
-    names = table_names(output_catalog, output_schema, table_prefix)
+    names = table_names(output_catalog, output_schema, table_prefix, output_tables)
+    if not names:
+        raise ValueError("Informe o destino das tabelas (output_catalog, output_schema e table_prefix, "
+                         "ou output_tables).")
     ensure_tables(spark, names, local_tables_dir)
     row = pd.DataFrame([{
         "observation_id": str(uuid.uuid4()), "created_ts": _utc_now(), "monitor_name": monitor_name,
@@ -1308,10 +1347,11 @@ def _run(**p) -> MonitorResult:
     p["features"] = list(dict.fromkeys([*p["features"], *p["binned"]]))
     p["categorical"], p["sensitive_cols"] = list(p["categorical"]), list(p["sensitive_cols"])
     thresholds = validate_thresholds(p["thresholds"])
-    names = table_names(p["output_catalog"], p["output_schema"], p["table_prefix"])
+    names = table_names(p["output_catalog"], p["output_schema"], p["table_prefix"], p["output_tables"])
     local_dir = p["local_tables_dir"]
     if local_dir and not names:
-        raise ValueError("local_tables_dir exige output_catalog, output_schema e table_prefix.")
+        raise ValueError("local_tables_dir exige o destino das tabelas (output_catalog, output_schema "
+                         "e table_prefix, ou output_tables).")
 
     source = p["df"] if isinstance(p["df"], str) else None
     df = SparkSession.getActiveSession().table(source) if source else p["df"]

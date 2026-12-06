@@ -16,6 +16,25 @@ def test_table_names_all_or_nothing():
         table_names("risco", None, "fs_pf")
 
 
+def test_output_tables_override_single_table():
+    names = table_names("risco", "monitoring", "fs_pf", {"observations": "risco.governanca.drift_obs"})
+    assert names["observations"] == "risco.governanca.drift_obs"
+    assert names["runs"] == "risco.monitoring.fs_pf_runs"
+
+
+def test_output_tables_alone_must_cover_all_tables():
+    full = {t: f"c.s{i}.{t}" for i, t in enumerate(["runs", "metrics", "semaforo", "observations"])}
+    assert table_names(None, None, None, full) == full
+    with pytest.raises(ValueError, match="sem"):
+        table_names(None, None, None, {"runs": "c.s.runs"})
+
+
+@pytest.mark.parametrize("bad", [{"outra": "c.s.t"}, {"runs": "s.t"}, {"runs": "c.s.T;drop"}])
+def test_output_tables_reject_invalid(bad):
+    with pytest.raises(ValueError, match="output_tables"):
+        table_names("risco", "monitoring", "fs_pf", bad)
+
+
 @pytest.mark.parametrize("bad", ["Risco", "risco;drop", "ris co", "risco.x"])
 def test_table_names_reject_invalid_identifiers(bad):
     with pytest.raises(ValueError, match="inválido"):

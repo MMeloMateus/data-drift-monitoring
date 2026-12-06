@@ -19,6 +19,7 @@
 # MAGIC | `reference` | `previous` |
 # MAGIC | `thresholds_json` | `{"default": {"psi": [0.1, 0.25]}}` |
 # MAGIC | `output_catalog` / `output_schema` / `table_prefix` | `risco` / `monitoring` / `fs_pf` |
+# MAGIC | `output_tables_json` (opcional) | `{"observations": "risco.governanca.drift_obs"}` |
 # MAGIC | `output_dir` | `/Volumes/risco/monitoring/arquivos/fs_pf` |
 
 # COMMAND ----------
@@ -38,7 +39,7 @@ from drift_monitor import monitor_snapshots  # noqa: E402
 WIDGETS = [
     "source_table", "monitor_name", "safra_col", "snapshot_col", "features", "binned_json", "categorical",
     "id_col", "sensitive_cols", "reference", "thresholds_json", "output_catalog", "output_schema",
-    "table_prefix", "output_dir",
+    "table_prefix", "output_tables_json", "output_dir",
 ]
 for name in WIDGETS:
     dbutils.widgets.text(name, "")  # noqa: F821
@@ -67,6 +68,7 @@ result = monitor_snapshots(
     output_catalog=w["output_catalog"] or None,
     output_schema=w["output_schema"] or None,
     table_prefix=w["table_prefix"] or None,
+    output_tables=json.loads(w["output_tables_json"] or "{}"),
     output_dir=w["output_dir"] or None,
 )
 
