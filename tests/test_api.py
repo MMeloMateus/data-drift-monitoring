@@ -127,11 +127,23 @@ def test_local_tables_dir_requires_table_names(data, tmp_path):
         monitor_safras(data, "teste", "safra", ["renda"], local_tables_dir=str(tmp_path))
 
 
-def test_without_report_libraries_still_writes_csv(data, tmp_path, monkeypatch):
-    import drift_monitor.api as api
+def test_report_without_plotly_still_has_html(data, tmp_path, monkeypatch):
+    import drift_monitor.report as report
 
-    monkeypatch.setattr(api, "REPORT_LIBS_AVAILABLE", False)
-    with pytest.warns(UserWarning, match="jinja2/plotly"):
-        result = monitor_safras(data.where("dt_foto = '2025-01-05'"), "sem_libs", "safra", ["idade"],
-                                output_dir=str(tmp_path))
-    assert sorted(os.listdir(result.report_path)) == ["metrics.csv", "semaforo.csv"]
+    monkeypatch.setattr(report, "PLOTLY_AVAILABLE", False)
+    result = monitor_safras(data.where("dt_foto = '2025-01-05'"), "sem_plotly", "safra", ["score_bureau"],
+                            output_dir=str(tmp_path))
+    html = open(os.path.join(result.report_path, "report.html"), encoding="utf-8").read()
+    assert "Gráficos indisponíveis" in html
+    assert "Semáforo por feature e safra" in html and "Plotly.newPlot" not in html
+
+
+def test_report_escapes_user_text(data, tmp_path):
+    from drift_monitor import add_observation
+
+    tables = {"output_catalog": "t", "output_schema": "s", "table_prefix": "esc", "local_tables_dir": str(tmp_path)}
+    add_observation("<script>alert(1)</script>", "teste", "escape", feature="idade", **tables)
+    result = monitor_safras(data.where("dt_foto = '2025-01-05'"), "escape", "safra", ["idade"],
+                            output_dir=str(tmp_path / "out"), **tables)
+    html = open(os.path.join(result.report_path, "report.html"), encoding="utf-8").read()
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;alert(1)" in html

@@ -15,7 +15,6 @@ partir dos agregados.
 | Python ≥ 3.10 | Databricks (DBR 13.3 LTS+) e local | linguagem |
 | PySpark | Databricks: o do runtime (3.5+); local: 4.2 (env conda `spark_optbin`) | leitura e agregação da base |
 | pandas | já vem no DBR e no env local | manipular **apenas agregados** (comparação, semáforo, CSV) |
-| jinja2 | já vem no DBR e no env local | template do HTML |
 | plotly | DBR: já incluso (senão `%pip install plotly`); local: instalado num `.venv` do projeto | gráficos do HTML (plotly.js embutido) |
 | pytest | local | testes |
 | Delta Lake + Unity Catalog | Databricks | tabelas de artefatos (`CREATE TABLE`, `DESCRIBE HISTORY`) |
@@ -74,7 +73,7 @@ não tem `delta-spark`. Ela é validada na primeira execução no Databricks.
   à mão; bin ausente; pior cor; `triggered_by` com duas regras; média de referência 0.
 
 ### Task 4: Gravação e relatório
-**Files:** `drift_monitor/storage.py`, `drift_monitor/report.py`, `drift_monitor/templates/report.html.j2`, `tests/test_storage.py`, `tests/test_report.py`
+**Files:** `drift_monitor/storage.py`, `drift_monitor/report.py`, `tests/test_storage.py`, `tests/test_report.py`
 - `table_names(catalog, schema, prefix) -> dict[str, str] | None`; DDL conforme a §6.1.
 - `ensure_tables`, `append_table`, `write_run_folder`, `source_delta_version`, `suppress`.
 - `render_report(...) -> str` (HTML autocontido).

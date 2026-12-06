@@ -57,14 +57,14 @@ O design completo está em [`docs/design/2026-12-06-design.md`](docs/design/2026
 | Python ≥ 3.10 | linguagem |
 | PySpark ≥ 3.5 (o do Databricks Runtime) | leitura e agregação da base; nenhuma linha individual sai do Spark |
 | pandas | manipulação **apenas dos agregados** (comparação, semáforo, CSV) |
-| jinja2 (opcional) | template do relatório HTML |
 | plotly (opcional) | gráficos do relatório (plotly.js embutido no HTML) |
 | Delta Lake + Unity Catalog | tabelas de artefatos |
 | pytest | testes locais |
 
-No Databricks, `pandas` e `jinja2` já vêm no runtime; `plotly` costuma vir e, se não
-vier, basta `%pip install plotly`. Sem `jinja2` ou `plotly`, o monitoramento funciona
-normalmente e apenas o `report.html` deixa de ser gerado (tabelas e CSVs continuam). Requer Databricks Runtime 13.3 LTS ou superior
+As únicas dependências obrigatórias são `pyspark` e `pandas`, presentes em qualquer
+Databricks Runtime. O HTML é montado em Python puro. O `plotly` é opcional: sem ele, o
+`report.html` é gerado normalmente (resumo, alertas e grade do semáforo), apenas sem os
+gráficos; para tê-los, basta `%pip install plotly`. Requer Databricks Runtime 13.3 LTS ou superior
 (por causa do `CLUSTER BY`; ver `drift_monitor/storage.py` para runtimes anteriores).
 
 ## Uso no Databricks
@@ -139,7 +139,7 @@ por padrão (0,10 / 0,25). Regras opcionais: `mean_pct` (variação relativa da 
 ## Desenvolvimento local
 
 ```powershell
-python -m venv --system-site-packages .venv   # a partir de um Python com pyspark, pandas, jinja2 e pytest
+python -m venv --system-site-packages .venv   # a partir de um Python com pyspark, pandas e pytest
 .venv\Scripts\python.exe -m pip install plotly
 .venv\Scripts\python.exe -m pytest
 .venv\Scripts\python.exe examples\run_local_demo.py   # gera relatórios em examples/output/

@@ -1,24 +1,20 @@
 [project]
 name = "data-drift-monitoring"
-version = "0.3.0"
+version = "0.4.0"
 description = "Monitoramento de estabilidade de features em PySpark (safras e fotos empilhadas)."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "pyspark>=3.5",
     "pandas",
-    "jinja2",
-    "plotly",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+report = ["plotly"]  # opcional: sem plotly, o HTML é gerado sem gráficos
+dev = ["pytest", "plotly"]
 
 [tool.setuptools]
 packages = ["drift_monitor"]
-
-[tool.setuptools.package-data]
-drift_monitor = ["templates/*.j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

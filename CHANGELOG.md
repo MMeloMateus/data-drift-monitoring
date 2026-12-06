@@ -2,6 +2,13 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.4.0] - 2026-12-06
+
+### Alterado
+- O relatório HTML passa a ser montado em Python puro: `jinja2` deixou de ser dependência.
+- `plotly` é opcional: sem ele, o `report.html` é gerado com resumo, alertas e grade do semáforo, sem os gráficos.
+- Todo texto vindo de dados ou de usuários é escapado no HTML.
+
 ## [0.3.0] - 2026-12-06
 
 ### Adicionado

@@ -195,20 +195,17 @@ def write_run_folder(
     run_id: str,
     metrics: pd.DataFrame,
     semaforo: pd.DataFrame,
-    html: str | None,
+    html: str,
 ) -> str:
     """Grava ``report.html``, ``metrics.csv`` e ``semaforo.csv`` numa pasta da execução.
-
-    Se ``html`` for ``None`` (jinja2/plotly ausentes), apenas os CSVs são gravados.
 
     Returns:
         Caminho da pasta criada: ``<output_dir>/<monitor_name>/<data>_<run_id>``.
     """
     folder = os.path.join(output_dir, monitor_name, f"{run_ts:%Y%m%d_%H%M%S}_{run_id[:8]}")
     os.makedirs(folder, exist_ok=True)
-    if html is not None:
-        with open(os.path.join(folder, "report.html"), "w", encoding="utf-8") as file:
-            file.write(html)
+    with open(os.path.join(folder, "report.html"), "w", encoding="utf-8") as file:
+        file.write(html)
     shareable_metrics(metrics).to_csv(os.path.join(folder, "metrics.csv"), index=False)
     semaforo.to_csv(os.path.join(folder, "semaforo.csv"), index=False)
     return folder

@@ -5,11 +5,10 @@ arquivo gerado, colar numa célula de notebook e executar (ou importar o arquivo
 notebook e usar ``%run``).
 
 O código-fonte continua sendo o pacote ``drift_monitor/``. Este script apenas junta os
-módulos, na ordem de dependência, e faz três ajustes mecânicos:
+módulos, na ordem de dependência, e faz dois ajustes mecânicos:
 
 * remove os imports internos (``from drift_monitor...``) e agrupa os externos no topo;
-* troca ``storage.<função>`` por ``<função>`` em ``api.py``;
-* embute o template HTML como texto (num notebook não existe ``__file__``).
+* troca ``storage.<função>`` por ``<função>`` em ``api.py``.
 
 Uso, a partir da raiz do repositório::
 
@@ -30,18 +29,6 @@ OUTPUT = os.path.join(ROOT, "dist", "drift_monitor_standalone.py")
 # Ordem de dependência: cada módulo só usa nomes dos anteriores.
 MODULES = ["sensitive_columns", "profiling", "comparison", "traffic_light", "synthetic", "storage", "report", "api"]
 
-# Substituições exatas por módulo: (texto original, texto novo). Cada uma deve ocorrer uma vez.
-REPLACEMENTS = {
-    "report": [
-        ('TEMPLATES = os.path.join(os.path.dirname(__file__), "templates")\n', ""),
-        ("loader=FileSystemLoader(TEMPLATES)", 'loader=DictLoader({"report.html.j2": REPORT_TEMPLATE})'),
-        ("from jinja2 import Environment, FileSystemLoader, select_autoescape",
-         "from jinja2 import DictLoader, Environment, select_autoescape"),
-    ],
-}
-
-TRIPLE_QUOTES = '"' * 3
-
 HEADER = """# Databricks notebook source
 # MAGIC %md
 # MAGIC # drift_monitor (versão copiar e colar) · v{version}
@@ -50,7 +37,7 @@ HEADER = """# Databricks notebook source
 # MAGIC altere o pacote `drift_monitor/` e gere de novo.
 # MAGIC
 # MAGIC **Como usar sem Git folder**
-# MAGIC 1. Se o cluster não tiver `plotly`, execute antes `%pip install plotly` numa célula.
+# MAGIC 1. Opcional: `%pip install plotly` para ter gráficos no HTML (sem ele, o HTML sai sem gráficos).
 # MAGIC 2. Copie todo este arquivo, cole numa célula de um notebook e execute.
 # MAGIC    (Alternativa: importe o arquivo como notebook e use `%run ./drift_monitor_standalone`.)
 # MAGIC 3. As funções `monitor_snapshots`, `monitor_safras` e `add_observation` ficam
@@ -68,18 +55,14 @@ def _read(path: str) -> str:
 
 
 def _apply(name: str, source: str) -> str:
-    """Aplica os ajustes mecânicos de um módulo, falhando se algum trecho não for encontrado."""
-    for old, new in REPLACEMENTS.get(name, []):
-        if source.count(old) != 1:
-            raise RuntimeError(f"{name}.py: trecho esperado não encontrado exatamente uma vez: {old!r}")
-        source = source.replace(old, new)
+    """Ajustes mecânicos de um módulo para rodar num escopo único."""
     if name == "api":
         source = re.sub(r"\bstorage\.(\w+)", r"\1", source)
     return source
 
 
 def _split_imports(source: str) -> tuple[list[str], str]:
-    """Separa os imports externos (vão para o topo) do resto do código."""
+    """Separa os imports externos de topo (vão para o início do arquivo) do resto do código."""
     imports, body = [], []
     for line in source.splitlines():
         if line.startswith("from drift_monitor"):
@@ -122,10 +105,6 @@ def _check_unique_names(sources: dict[str, str]) -> None:
 def build() -> str:
     """Monta o conteúdo do arquivo único."""
     version = re.search(r'__version__ = "([^"]+)"', _read(os.path.join(PACKAGE, "__init__.py")))[1]
-    template = _read(os.path.join(PACKAGE, "templates", "report.html.j2"))
-    if TRIPLE_QUOTES in template or template.endswith("\\"):
-        raise RuntimeError("O template não pode conter aspas triplas nem terminar em barra invertida.")
-
     sources = {name: _apply(name, _read(os.path.join(PACKAGE, f"{name}.py"))) for name in MODULES}
     _check_unique_names(sources)
 
@@ -134,14 +113,7 @@ def build() -> str:
         imports, body = _split_imports(source)
         all_imports += imports
         bodies.append(f"# {'=' * 76}\n# drift_monitor/{name}.py\n# {'=' * 76}\n\n{body}")
-
-    parts = [
-        HEADER.format(version=version),
-        _merge_imports(all_imports),
-        f"\nREPORT_TEMPLATE = r{TRIPLE_QUOTES}{template}{TRIPLE_QUOTES}\n",
-        *bodies,
-    ]
-    return "\n".join(parts)
+    return "\n".join([HEADER.format(version=version), _merge_imports(all_imports) + "\n", *bodies])
 
 
 def main() -> None:

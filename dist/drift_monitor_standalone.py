@@ -1,12 +1,12 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # drift_monitor (versão copiar e colar) · v0.3.0
+# MAGIC # drift_monitor (versão copiar e colar) · v0.4.0
 # MAGIC
 # MAGIC Arquivo **gerado automaticamente** por `scripts/build_standalone.py`. Não edite à mão:
 # MAGIC altere o pacote `drift_monitor/` e gere de novo.
 # MAGIC
 # MAGIC **Como usar sem Git folder**
-# MAGIC 1. Se o cluster não tiver `plotly`, execute antes `%pip install plotly` numa célula.
+# MAGIC 1. Opcional: `%pip install plotly` para ter gráficos no HTML (sem ele, o HTML sai sem gráficos).
 # MAGIC 2. Copie todo este arquivo, cole numa célula de um notebook e execute.
 # MAGIC    (Alternativa: importe o arquivo como notebook e use `%run ./drift_monitor_standalone`.)
 # MAGIC 3. As funções `monitor_snapshots`, `monitor_safras` e `add_observation` ficam
@@ -14,8 +14,9 @@
 
 # COMMAND ----------
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
+import html
 import json
 import math
 import os
@@ -23,120 +24,11 @@ import pandas as pd
 import re
 import unicodedata
 import uuid
-import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pyspark.sql import Column, DataFrame, SparkSession, functions as F
 from pyspark.sql.types import StructType
 from typing import Iterable
-
-REPORT_TEMPLATE = r"""<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="utf-8">
-<title>Data Drift Monitoring · {{ run.monitor_name }}</title>
-<script>{{ plotly_js | safe }}</script>
-<style>
-  body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; color: #212121; background: #fafafa; }
-  header { background: #1f3a5f; color: #fff; padding: 24px 40px; }
-  header h1 { margin: 0 0 4px; font-size: 24px; }
-  header p { margin: 0; opacity: .85; }
-  main { padding: 24px 40px; max-width: 1400px; }
-  section { background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px 24px; margin-bottom: 24px; }
-  h2 { font-size: 18px; margin-top: 0; }
-  table { border-collapse: collapse; font-size: 13px; }
-  th, td { border: 1px solid #e0e0e0; padding: 6px 10px; text-align: left; }
-  th { background: #f5f5f5; }
-  .meta td:first-child { font-weight: 600; background: #f5f5f5; }
-  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; }
-  .grid td.cell { width: 26px; height: 22px; padding: 0; }
-  .grid th.rot { writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 400; }
-  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 12px; }
-  .note { background: #fff8e1; border-left: 4px solid #f9a825; padding: 8px 12px; margin: 6px 0; font-size: 13px; }
-  .legend span { margin-right: 16px; font-size: 13px; }
-  .ok { color: #2e7d32; }
-  details pre { background: #f5f5f5; padding: 12px; font-size: 12px; overflow-x: auto; }
-</style>
-</head>
-<body>
-<header>
-  <h1>Data Drift Monitoring · {{ run.monitor_name }}</h1>
-  <p>Modo {{ "fotos empilhadas" if run.mode == "snapshots" else "safras" }} · referência: {{ run.reference }} · execução {{ run.run_ts }}</p>
-</header>
-<main>
-
-<section>
-  <h2>Execução</h2>
-  <table class="meta">
-    <tr><td>Fonte</td><td>{{ run.source }}</td></tr>
-    <tr><td>Versão Delta da fonte</td><td>{{ run.source_delta_version if run.source_delta_version is not none else "não disponível (entrada em DataFrame ou fonte não Delta)" }}</td></tr>
-    <tr><td>Linhas lidas</td><td>{{ "{:,}".format(run.rows_in).replace(",", ".") }}</td></tr>
-    <tr><td>Run id</td><td>{{ run.run_id }}</td></tr>
-    <tr><td>Versão do código</td><td>{{ run.code_version }}</td></tr>
-  </table>
-  <details><summary>Parâmetros da chamada</summary><pre>{{ params_json }}</pre></details>
-</section>
-
-<section>
-  <h2>{{ "O que mudou na foto mais recente" if run.mode == "snapshots" else "Alertas" }}</h2>
-  {% if alerts %}
-  <table>
-    <tr><th></th><th>Safra</th>{% if run.mode == "snapshots" %}<th>Foto</th>{% endif %}<th>Feature</th><th>Análise</th><th>Referência</th><th>Regras disparadas</th></tr>
-    {% for a in alerts %}
-    <tr>
-      <td><span class="dot" style="background: {{ colors[a.cor] }}"></span> {{ a.cor }}</td>
-      <td>{{ a.safra }}</td>{% if run.mode == "snapshots" %}<td>{{ a.snapshot }}</td>{% endif %}
-      <td>{{ a.feature }}{% if a.bin_col %} / {{ a.bin_col }}{% endif %}</td>
-      <td>{{ kind_labels[a.feature_kind] }}</td>
-      <td>{{ a.reference_value }}</td>
-      <td>{{ a.triggered_by }}</td>
-    </tr>
-    {% endfor %}
-  </table>
-  {% else %}
-  <p class="ok">Nenhuma feature em amarelo ou vermelho.</p>
-  {% endif %}
-</section>
-
-<section>
-  <h2>Semáforo por feature e safra</h2>
-  <p class="legend">{% for name, color in colors.items() %}<span><span class="dot" style="background: {{ color }}"></span> {{ name }}</span>{% endfor %}</p>
-  <table class="grid">
-    <tr><th>Feature</th><th>Análise</th>{% for s in grid.safras %}<th class="rot">{{ s }}</th>{% endfor %}</tr>
-    {% for row in grid.rows %}
-    <tr><td>{{ row.feature }}</td><td>{{ row.kind }}</td>
-      {% for cell in row.cells %}
-      {% if cell %}<td class="cell" style="background: {{ colors[cell.cor] }}" title="{{ cell.title }}"></td>{% else %}<td class="cell"></td>{% endif %}
-      {% endfor %}
-    </tr>
-    {% endfor %}
-  </table>
-</section>
-
-{% if general_notes %}
-<section>
-  <h2>Observações gerais</h2>
-  {% for n in general_notes %}<div class="note"><b>{{ n.safra or "todas as safras" }}</b> · {{ n.text }} <i>({{ n.author }})</i></div>{% endfor %}
-</section>
-{% endif %}
-
-{% for s in sections if s.charts %}
-<section>
-  <h2>{{ s.name }}{% if s.bin_col %} <small>(binada: {{ s.bin_col }})</small>{% endif %}</h2>
-  {% for n in s.observations %}<div class="note"><b>{{ n.safra or "todas as safras" }}{% if n.snapshot %} · foto {{ n.snapshot }}{% endif %}</b> · {{ n.text }} <i>({{ n.author }})</i></div>{% endfor %}
-  <div class="charts">
-    {% for chart in s.charts %}<div id="chart-{{ loop.index }}-{{ s.name }}"></div>
-    <script>(function(){var f={{ chart | safe }};Plotly.newPlot("chart-{{ loop.index }}-{{ s.name }}",f.data,f.layout,{displaylogo:false,responsive:true});})();</script>
-    {% endfor %}
-  </div>
-</section>
-{% endfor %}
-
-<p style="font-size: 12px; color: #757575;">Relatório gerado a partir de agregados. Não contém valores individuais, ids, mínimos ou máximos; grupos com menos de {{ run.min_group_size }} registros aparecem suprimidos.</p>
-</main>
-</body>
-</html>
-"""
 
 # ============================================================================
 # drift_monitor/sensitive_columns.py
@@ -913,20 +805,17 @@ def write_run_folder(
     run_id: str,
     metrics: pd.DataFrame,
     semaforo: pd.DataFrame,
-    html: str | None,
+    html: str,
 ) -> str:
     """Grava ``report.html``, ``metrics.csv`` e ``semaforo.csv`` numa pasta da execução.
-
-    Se ``html`` for ``None`` (jinja2/plotly ausentes), apenas os CSVs são gravados.
 
     Returns:
         Caminho da pasta criada: ``<output_dir>/<monitor_name>/<data>_<run_id>``.
     """
     folder = os.path.join(output_dir, monitor_name, f"{run_ts:%Y%m%d_%H%M%S}_{run_id[:8]}")
     os.makedirs(folder, exist_ok=True)
-    if html is not None:
-        with open(os.path.join(folder, "report.html"), "w", encoding="utf-8") as file:
-            file.write(html)
+    with open(os.path.join(folder, "report.html"), "w", encoding="utf-8") as file:
+        file.write(html)
     shareable_metrics(metrics).to_csv(os.path.join(folder, "metrics.csv"), index=False)
     semaforo.to_csv(os.path.join(folder, "semaforo.csv"), index=False)
     return folder
@@ -946,14 +835,16 @@ def read_observations(
 # drift_monitor/report.py
 # ============================================================================
 
-"""Relatório HTML autocontido (um único arquivo, plotly.js embutido, abre offline).
+"""Relatório HTML autocontido (um único arquivo, abre offline).
+
+O HTML é montado em Python puro, sem bibliotecas de template. Os gráficos usam
+``plotly``, que é **opcional**: sem ele, o relatório é gerado mesmo assim, com o resumo,
+os alertas e a grade do semáforo, e um aviso no lugar dos gráficos.
 
 Privacidade: tudo o que entra aqui fica visível no "inspecionar elemento". Por isso a
 função recebe **apenas agregados** já filtrados (``storage.shareable_metrics``): sem
-linhas individuais, sem ids, sem mínimo/máximo, com grupos pequenos suprimidos.
-
-``jinja2`` e ``plotly`` são opcionais: sem eles, ``REPORT_LIBS_AVAILABLE`` fica falso e o
-monitoramento roda normalmente, apenas sem gerar o HTML (tabelas e CSVs continuam).
+linhas individuais, sem ids, sem mínimo/máximo, com grupos pequenos suprimidos. Todo
+texto vindo de dados ou de usuários passa por ``html.escape``.
 """
 
 
@@ -961,36 +852,70 @@ monitoramento roda normalmente, apenas sem gerar o HTML (tabelas e CSVs continua
 
 try:
     import plotly.graph_objects as go
-    from jinja2 import DictLoader, Environment, select_autoescape
     from plotly.offline import get_plotlyjs
 
-    REPORT_LIBS_AVAILABLE = True
-except ImportError:  # ambiente sem jinja2/plotly: o relatório HTML é pulado
-    REPORT_LIBS_AVAILABLE = False
+    PLOTLY_AVAILABLE = True
+except ImportError:  # ambiente sem plotly: o relatório sai sem gráficos
+    PLOTLY_AVAILABLE = False
 
 COLORS = {"verde": "#2e7d32", "amarelo": "#f9a825", "vermelho": "#c62828", "sem_referencia": "#9e9e9e"}
 KIND_LABELS = {"numeric": "raw", "binned": "binada", "categorical": "categórica", "id": "ids"}
 
+STYLE = """
+  body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; color: #212121; background: #fafafa; }
+  header { background: #1f3a5f; color: #fff; padding: 24px 40px; }
+  header h1 { margin: 0 0 4px; font-size: 24px; }
+  header p { margin: 0; opacity: .85; }
+  main { padding: 24px 40px; max-width: 1400px; }
+  section { background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; padding: 20px 24px; margin-bottom: 24px; }
+  h2 { font-size: 18px; margin-top: 0; }
+  table { border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid #e0e0e0; padding: 6px 10px; text-align: left; }
+  th { background: #f5f5f5; }
+  .meta td:first-child { font-weight: 600; background: #f5f5f5; }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; }
+  .grid td.cell { width: 26px; height: 22px; padding: 0; }
+  .grid th.rot { writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 400; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 12px; }
+  .note { background: #fff8e1; border-left: 4px solid #f9a825; padding: 8px 12px; margin: 6px 0; font-size: 13px; }
+  .legend span { margin-right: 16px; font-size: 13px; }
+  .ok { color: #2e7d32; }
+  .muted { color: #757575; font-size: 12px; }
+  details pre { background: #f5f5f5; padding: 12px; font-size: 12px; overflow-x: auto; }
+"""
 
-def _fig_json(fig: go.Figure, title: str) -> str:
+
+def _e(value) -> str:
+    """Texto seguro para HTML (nulos viram vazio)."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return ""
+    return html.escape(str(value))
+
+
+# ---------------------------------------------------------------------------
+# Gráficos (só são chamados com plotly disponível)
+# ---------------------------------------------------------------------------
+
+def _fig_json(fig, title: str) -> str:
     fig.update_layout(title=title, template="plotly_white", height=360, margin={"t": 50, "l": 50, "r": 20, "b": 40})
     return fig.to_json().replace("</", "<\\/")  # o JSON vai dentro de <script>: nunca fechar a tag
 
 
-def _series(df: pd.DataFrame) -> list[tuple[str | None, pd.DataFrame]]:
+def _series(df: pd.DataFrame) -> list:
     """Uma série por foto (modo fotos) ou uma série única (modo safras)."""
     if df["snapshot"].isna().all():
         return [(None, df)]
     return [(snapshot, group) for snapshot, group in df.groupby("snapshot")]
 
 
-def _pivot_scalar(metrics: pd.DataFrame, feature: str, metric: str) -> pd.DataFrame:
-    rows = metrics[(metrics["feature"] == feature) & (metrics["feature_kind"] == "numeric")
-                   & metrics["bin"].isna() & (metrics["metric"] == metric)]
-    return rows.sort_values("safra")
+def _latest(df: pd.DataFrame) -> pd.DataFrame:
+    """Linhas da foto mais recente (modo fotos) ou todas (modo safras)."""
+    if df["snapshot"].isna().all():
+        return df
+    return df[df["snapshot"] == df["snapshot"].max()]
 
 
-def _psi_chart(semaforo: pd.DataFrame, feature: str, limits: tuple[float, float]) -> str:
+def _psi_chart(semaforo: pd.DataFrame, feature: str, limits: tuple) -> str:
     fig = go.Figure()
     rows = semaforo[(semaforo["feature"] == feature) & semaforo["psi"].notna()].sort_values("safra")
     for kind, by_kind in rows.groupby("feature_kind"):
@@ -1017,19 +942,15 @@ def _box_chart(metrics: pd.DataFrame, feature: str) -> str:
     return _fig_json(fig, "Distribuição por safra (p5, p25, mediana, p75, p95)")
 
 
-def _line_chart(metrics: pd.DataFrame, feature: str, metric: str, title: str) -> str:
+def _null_chart(metrics: pd.DataFrame, feature: str) -> str:
+    rows = metrics[(metrics["feature"] == feature) & (metrics["feature_kind"] == "numeric")
+                   & metrics["bin"].isna() & (metrics["metric"] == "null_pct")].sort_values("safra")
     fig = go.Figure()
-    for snapshot, group in _series(_pivot_scalar(metrics, feature, metric)):
+    for snapshot, group in _series(rows):
         fig.add_trace(go.Scatter(x=group["safra"], y=group["value"], mode="lines+markers",
                                  name=f"foto {snapshot}" if snapshot else feature))
-    return _fig_json(fig, title)
-
-
-def _latest(df: pd.DataFrame) -> pd.DataFrame:
-    """Linhas da foto mais recente (modo fotos) ou todas (modo safras)."""
-    if df["snapshot"].isna().all():
-        return df
-    return df[df["snapshot"] == df["snapshot"].max()]
+    fig.update_layout(yaxis_tickformat=".1%")
+    return _fig_json(fig, "% de nulos")
 
 
 def _share_chart(metrics: pd.DataFrame, feature: str, kind: str) -> str:
@@ -1051,45 +972,118 @@ def _bin_mean_chart(metrics: pd.DataFrame, feature: str) -> str:
     return _fig_json(fig, "Média da raw dentro de cada bin (de-para, foto mais recente)")
 
 
-def _feature_section(metrics, semaforo, observations, feature, thresholds) -> dict:
-    """Gráficos e observações de uma feature."""
+def _feature_charts(metrics: pd.DataFrame, semaforo: pd.DataFrame, feature: str, thresholds: dict) -> list:
+    """Gráficos de uma feature, conforme as análises que ela tem (raw, binada, categórica)."""
     kinds = set(semaforo.loc[semaforo["feature"] == feature, "feature_kind"])
     limits = {**thresholds["default"], **thresholds.get(feature, {})}.get("psi", (0.10, 0.25))
     charts = []
     if kinds - {"id"}:
         charts.append(_psi_chart(semaforo, feature, limits))
     if "numeric" in kinds:
-        charts.append(_box_chart(metrics, feature))
-        charts.append(_line_chart(metrics, feature, "null_pct", "% de nulos"))
+        charts += [_box_chart(metrics, feature), _null_chart(metrics, feature)]
     if "binned" in kinds:
-        charts.append(_share_chart(metrics, feature, "binned"))
-        charts.append(_bin_mean_chart(metrics, feature))
+        charts += [_share_chart(metrics, feature, "binned"), _bin_mean_chart(metrics, feature)]
     if "categorical" in kinds:
         charts.append(_share_chart(metrics, feature, "categorical"))
-    notes = observations[observations["feature"].isna() | (observations["feature"] == feature)]
-    bin_col = semaforo.loc[semaforo["feature"] == feature, "bin_col"].dropna()
-    return {
-        "name": feature,
-        "bin_col": bin_col.iloc[0] if len(bin_col) else None,
-        "charts": charts,
-        "observations": notes.to_dict("records"),
-    }
+    return charts
 
 
-def _grid(semaforo: pd.DataFrame) -> dict:
+# ---------------------------------------------------------------------------
+# Blocos do HTML
+# ---------------------------------------------------------------------------
+
+def _dot(color: str) -> str:
+    return f'<span class="dot" style="background: {COLORS[color]}"></span> {_e(color)}'
+
+
+def _run_section(run: dict, params_json: str) -> str:
+    version = run.get("source_delta_version")
+    version = version if version is not None else "não disponível (entrada em DataFrame ou fonte não Delta)"
+    rows = [
+        ("Fonte", run["source"]),
+        ("Versão Delta da fonte", version),
+        ("Linhas lidas", f"{run['rows_in']:,}".replace(",", ".")),
+        ("Run id", run["run_id"]),
+        ("Versão do código", run["code_version"]),
+    ]
+    table = "".join(f"<tr><td>{_e(k)}</td><td>{_e(v)}</td></tr>" for k, v in rows)
+    return (f'<section><h2>Execução</h2><table class="meta">{table}</table>'
+            f"<details><summary>Parâmetros da chamada</summary><pre>{_e(params_json)}</pre></details></section>")
+
+
+def _alerts_section(alerts: pd.DataFrame, snapshots_mode: bool) -> str:
+    title = "O que mudou na foto mais recente" if snapshots_mode else "Alertas"
+    if alerts.empty:
+        return f'<section><h2>{title}</h2><p class="ok">Nenhuma feature em amarelo ou vermelho.</p></section>'
+    photo_th = "<th>Foto</th>" if snapshots_mode else ""
+    rows = []
+    for a in alerts.to_dict("records"):
+        photo_td = f"<td>{_e(a['snapshot'])}</td>" if snapshots_mode else ""
+        pair = f" / {_e(a['bin_col'])}" if a.get("bin_col") else ""
+        rows.append(
+            f"<tr><td>{_dot(a['cor'])}</td><td>{_e(a['safra'])}</td>{photo_td}"
+            f"<td>{_e(a['feature'])}{pair}</td><td>{_e(KIND_LABELS[a['feature_kind']])}</td>"
+            f"<td>{_e(a['reference_value'])}</td><td>{_e(a['triggered_by'])}</td></tr>"
+        )
+    header = (f"<tr><th></th><th>Safra</th>{photo_th}<th>Feature</th><th>Análise</th>"
+              "<th>Referência</th><th>Regras disparadas</th></tr>")
+    return f"<section><h2>{title}</h2><table>{header}{''.join(rows)}</table></section>"
+
+
+def _grid_section(semaforo: pd.DataFrame) -> str:
     """Grade feature x safra com a cor da foto mais recente de cada safra."""
     latest = semaforo.sort_values("snapshot").groupby(["feature", "feature_kind", "safra"], dropna=False).tail(1)
     safras = sorted(latest["safra"].unique())
+    legend = "".join(f"<span>{_dot(name)}</span>" for name in COLORS)
+    header = "<tr><th>Feature</th><th>Análise</th>" + "".join(f'<th class="rot">{_e(s)}</th>' for s in safras) + "</tr>"
     rows = []
     for (feature, kind), group in latest.groupby(["feature", "feature_kind"]):
         by_safra = group.set_index("safra")
-        cells = [
-            {"cor": by_safra.at[s, "cor"], "title": by_safra.at[s, "triggered_by"] or by_safra.at[s, "cor"]}
-            if s in by_safra.index else None
-            for s in safras
-        ]
-        rows.append({"feature": feature, "kind": KIND_LABELS[kind], "cells": cells})
-    return {"safras": safras, "rows": rows}
+        cells = []
+        for s in safras:
+            if s not in by_safra.index:
+                cells.append('<td class="cell"></td>')
+                continue
+            cor, rule = by_safra.at[s, "cor"], by_safra.at[s, "triggered_by"]
+            cells.append(f'<td class="cell" style="background: {COLORS[cor]}" title="{_e(rule) or _e(cor)}"></td>')
+        rows.append(f"<tr><td>{_e(feature)}</td><td>{_e(KIND_LABELS[kind])}</td>{''.join(cells)}</tr>")
+    return (f'<section><h2>Semáforo por feature e safra</h2><p class="legend">{legend}</p>'
+            f'<table class="grid">{header}{"".join(rows)}</table></section>')
+
+
+def _notes(observations: pd.DataFrame) -> str:
+    items = []
+    for n in observations.to_dict("records"):
+        where = _e(n.get("safra")) or "todas as safras"
+        if n.get("snapshot"):
+            where += f" · foto {_e(n['snapshot'])}"
+        items.append(f'<div class="note"><b>{where}</b> · {_e(n["text"])} <i>({_e(n["author"])})</i></div>')
+    return "".join(items)
+
+
+def _feature_sections(metrics, semaforo, observations, thresholds) -> str:
+    """Uma seção por feature: observações e gráficos (ou aviso, sem plotly)."""
+    sections, chart_id = [], 0
+    for feature in sorted(set(semaforo["feature"])):
+        kinds = set(semaforo.loc[semaforo["feature"] == feature, "feature_kind"])
+        if kinds == {"id"}:
+            continue
+        bin_col = semaforo.loc[semaforo["feature"] == feature, "bin_col"].dropna()
+        title = _e(feature) + (f" <small>(binada: {_e(bin_col.iloc[0])})</small>" if len(bin_col) else "")
+        notes = _notes(observations[observations["feature"] == feature])
+        if PLOTLY_AVAILABLE:
+            blocks = []
+            for chart in _feature_charts(metrics, semaforo, feature, thresholds):
+                chart_id += 1
+                blocks.append(
+                    f'<div id="chart-{chart_id}"></div><script>(function(){{var f={chart};'
+                    f'Plotly.newPlot("chart-{chart_id}",f.data,f.layout,{{displaylogo:false,responsive:true}});}})();</script>'
+                )
+            body = f'<div class="charts">{"".join(blocks)}</div>'
+        else:
+            body = '<p class="muted">Gráficos indisponíveis: a biblioteca plotly não está instalada.</p>'
+        sections.append(f"<section><h2>{title}</h2>{notes}{body}</section>")
+    return "".join(sections)
 
 
 def render_report(
@@ -1109,20 +1103,40 @@ def render_report(
         thresholds: limites validados (para as linhas de corte dos gráficos).
     """
     metrics, semaforo, observations = clean(metrics), clean(semaforo), clean(observations)
+    snapshots_mode = run_info["mode"] == "snapshots"
     alerts = _latest(semaforo[semaforo["cor"].isin(["amarelo", "vermelho"])])
-    features = list(dict.fromkeys(semaforo.sort_values("feature")["feature"]))
-    env = Environment(loader=DictLoader({"report.html.j2": REPORT_TEMPLATE}), autoescape=select_autoescape(["html", "j2"]))
-    return env.get_template("report.html.j2").render(
-        run=run_info,
-        plotly_js=get_plotlyjs(),
-        colors=COLORS,
-        kind_labels=KIND_LABELS,
-        alerts=alerts.sort_values(["cor", "safra"], ascending=[False, True]).to_dict("records"),
-        grid=_grid(semaforo),
-        sections=[_feature_section(metrics, semaforo, observations, f, thresholds) for f in features],
-        general_notes=observations[observations["feature"].isna()].to_dict("records"),
-        params_json=json.dumps(run_info.get("params", {}), ensure_ascii=False, indent=2),
-    )
+    alerts = alerts.sort_values(["cor", "safra"], ascending=[False, True])
+    general = observations[observations["feature"].isna()]
+    general_section = f"<section><h2>Observações gerais</h2>{_notes(general)}</section>" if len(general) else ""
+    plotly_js = f"<script>{get_plotlyjs()}</script>" if PLOTLY_AVAILABLE else ""
+    mode = "fotos empilhadas" if snapshots_mode else "safras"
+    params_json = json.dumps(run_info.get("params", {}), ensure_ascii=False, indent=2)
+
+    return f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Data Drift Monitoring · {_e(run_info["monitor_name"])}</title>
+{plotly_js}
+<style>{STYLE}</style>
+</head>
+<body>
+<header>
+  <h1>Data Drift Monitoring · {_e(run_info["monitor_name"])}</h1>
+  <p>Modo {mode} · referência: {_e(run_info["reference"])} · execução {_e(run_info["run_ts"])}</p>
+</header>
+<main>
+{_run_section(run_info, params_json)}
+{_alerts_section(alerts, snapshots_mode)}
+{_grid_section(semaforo)}
+{general_section}
+{_feature_sections(metrics, semaforo, observations, thresholds)}
+<p class="muted">Relatório gerado a partir de agregados. Não contém valores individuais, ids, mínimos ou
+máximos; grupos com menos de {_e(run_info["min_group_size"])} registros aparecem suprimidos.</p>
+</main>
+</body>
+</html>
+"""
 
 # ============================================================================
 # drift_monitor/api.py
@@ -1339,15 +1353,11 @@ def _run(**p) -> MonitorResult:
 
     report_path = None
     if p["output_dir"]:
-        html = None
-        if REPORT_LIBS_AVAILABLE:
-            observations = read_observations(spark, names, p["monitor_name"], local_dir)
-            html = render_report(
-                {**run_info, "params": json.loads(run_info["params_json"]), "min_group_size": p["min_group_size"]},
-                shareable_metrics(metrics), semaforo, observations, thresholds,
-            )
-        else:
-            warnings.warn("jinja2/plotly não instalados: report.html não foi gerado; tabelas e CSVs foram gravados.")
+        observations = read_observations(spark, names, p["monitor_name"], local_dir)
+        html = render_report(
+            {**run_info, "params": json.loads(run_info["params_json"]), "min_group_size": p["min_group_size"]},
+            shareable_metrics(metrics), semaforo, observations, thresholds,
+        )
         report_path = write_run_folder(p["output_dir"], p["monitor_name"], run_ts, run_id,
                                                metrics, semaforo, html)
     return MonitorResult(run_id, metrics, semaforo, report_path)
