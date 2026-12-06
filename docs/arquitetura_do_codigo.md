@@ -44,7 +44,7 @@ monitor_safras(...)     ─┴─► _run(...)                                  
    ├─  2. table_names .................... storage.py         monta <catálogo>.<esquema>.<prefixo>_<tabela>
    ├─  3. _validate_columns .............. api.py             colunas existem? alguma é sensível?
    │        └─ find_sensitive ............ sensitive_columns.py
-   ├─  4. seleção das colunas declaradas .. api.py             colunas sensíveis ficam de fora aqui
+   ├─  4. seleção das colunas ............ api.py             colunas sensíveis ficam de fora aqui
    ├─  5. _validate_data ................. api.py             máx. 30 categorias; referência existe
    ├─  6. decile_edges ................... profiling.py       grade de decis para o PSI das raws
    ├─  7. profile ........................ profiling.py       única leitura completa da base (Spark)
