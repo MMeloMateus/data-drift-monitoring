@@ -55,9 +55,9 @@ def make_credit_data(
         score_bureau, qtd_consultas, idade, uf``.
     """
     safra_idx = (F.col("id") / n_per_safra).cast("int")
-    uf_rand = F.rand(seed + 4)
+    uf_rand = F.col("uf_rand")  # materializado antes: cada F.rand() reavaliado geraria outro número
     uf_sp_share = F.when(safra_idx >= UF_SHIFT_SAFRA_INDEX, 0.50).otherwise(0.40)
-    base = spark.range(n_safras * n_per_safra).select(
+    base = spark.range(n_safras * n_per_safra).withColumn("uf_rand", F.rand(seed + 4)).select(
         F.col("id"),
         safra_idx.alias("safra_idx"),
         F.date_format(F.add_months(F.lit("2024-01-01").cast("date"), safra_idx), "yyyy-MM").alias("safra"),
