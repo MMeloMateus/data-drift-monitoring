@@ -62,6 +62,7 @@ def monitor_snapshots(
     output_schema: str | None = None,
     table_prefix: str | None = None,
     output_dir: str | None = None,
+    local_tables_dir: str | None = None,
 ) -> MonitorResult:
     """Detecta alterações entre fotos empilhadas da mesma safra (uso principal).
 
@@ -80,6 +81,9 @@ def monitor_snapshots(
         min_group_size: grupos menores que isso são suprimidos nas saídas.
         output_catalog, output_schema, table_prefix: destino das tabelas Delta (juntos).
         output_dir: pasta onde ``report.html`` e os CSVs são gravados.
+        local_tables_dir: **somente para testes locais**. Grava as quatro tabelas como
+            Parquet em ``<local_tables_dir>/<catalog>.<schema>.<prefix>_<tabela>/`` em vez
+            de tabelas Delta. Exige ``output_catalog``, ``output_schema`` e ``table_prefix``.
     """
     return _run(**locals(), mode="snapshots")
 
@@ -101,6 +105,7 @@ def monitor_safras(
     output_schema: str | None = None,
     table_prefix: str | None = None,
     output_dir: str | None = None,
+    local_tables_dir: str | None = None,
 ) -> MonitorResult:
     """Analisa a evolução das features ao longo das safras (uma única foto).
 
@@ -120,16 +125,20 @@ def add_observation(
     feature: str | None = None,
     safra: str | None = None,
     snapshot: str | None = None,
+    local_tables_dir: str | None = None,
 ) -> None:
-    """Registra uma observação (evento histórico) que ajuda a explicar um drift."""
+    """Registra uma observação (evento histórico) que ajuda a explicar um drift.
+
+    ``local_tables_dir`` tem o mesmo significado de ``monitor_snapshots`` (modo de teste).
+    """
     spark = SparkSession.getActiveSession()
     names = storage.table_names(output_catalog, output_schema, table_prefix)
-    storage.ensure_tables(spark, names)
+    storage.ensure_tables(spark, names, local_tables_dir)
     row = pd.DataFrame([{
         "observation_id": str(uuid.uuid4()), "created_ts": _utc_now(), "monitor_name": monitor_name,
         "feature": feature, "safra": safra, "snapshot": snapshot, "text": text, "author": author,
     }])
-    storage.append_table(spark, row, names["observations"])
+    storage.append_table(spark, row, "observations", names, local_tables_dir)
 
 
 def _utc_now() -> datetime:
@@ -170,6 +179,9 @@ def _run(**p) -> MonitorResult:
     p["categorical"], p["sensitive_cols"] = list(p["categorical"]), list(p["sensitive_cols"])
     thresholds = validate_thresholds(p["thresholds"])
     names = storage.table_names(p["output_catalog"], p["output_schema"], p["table_prefix"])
+    local_dir = p["local_tables_dir"]
+    if local_dir and not names:
+        raise ValueError("local_tables_dir exige output_catalog, output_schema e table_prefix.")
 
     source = p["df"] if isinstance(p["df"], str) else None
     df = SparkSession.getActiveSession().table(source) if source else p["df"]
@@ -203,14 +215,15 @@ def _run(**p) -> MonitorResult:
         work.unpersist()
 
     if names:
-        storage.ensure_tables(spark, names)
-        storage.append_table(spark, metrics, names["metrics"])
-        storage.append_table(spark, semaforo, names["semaforo"])
-        storage.append_table(spark, pd.DataFrame([run_info]), names["runs"])  # por último: marca a execução como concluída
+        storage.ensure_tables(spark, names, local_dir)
+        storage.append_table(spark, metrics, "metrics", names, local_dir)
+        storage.append_table(spark, semaforo, "semaforo", names, local_dir)
+        # por último: a linha em runs marca a execução como concluída
+        storage.append_table(spark, pd.DataFrame([run_info]), "runs", names, local_dir)
 
     report_path = None
     if p["output_dir"]:
-        observations = storage.read_observations(spark, names, p["monitor_name"])
+        observations = storage.read_observations(spark, names, p["monitor_name"], local_dir)
         html = render_report(
             {**run_info, "params": json.loads(run_info["params_json"]), "min_group_size": p["min_group_size"]},
             storage.shareable_metrics(metrics), semaforo, observations, thresholds,

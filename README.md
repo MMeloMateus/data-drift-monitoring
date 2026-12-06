@@ -105,5 +105,21 @@ python -m venv --system-site-packages .venv   # a partir de um Python com pyspar
 .venv\Scripts\python.exe examples\run_local_demo.py   # gera relatórios em examples/output/
 ```
 
-Spark local no Windows requer Java e `winutils` (`HADOOP_HOME`). A gravação em Delta não é
-testada localmente; ela é validada no Databricks.
+Spark local no Windows requer Java e `winutils` (`HADOOP_HOME`).
+
+**Tabelas simuladas em Parquet (somente testes).** Localmente não há Delta nem Unity
+Catalog. Passe `local_tables_dir` junto com `output_catalog`, `output_schema` e
+`table_prefix` para gravar as mesmas quatro tabelas, com o mesmo esquema, como Parquet em
+`<local_tables_dir>/<catalog>.<schema>.<prefix>_<tabela>/`:
+
+```python
+from drift_monitor.storage import read_table, table_names
+
+monitor_snapshots(..., output_catalog="demo", output_schema="monitoring", table_prefix="drift",
+                  local_tables_dir="examples/output/tables")
+
+names = table_names("demo", "monitoring", "drift")
+read_table(spark, "semaforo", names, "examples/output/tables").show()
+```
+
+Em produção, omita `local_tables_dir`: as tabelas são Delta no Unity Catalog.

@@ -4,6 +4,10 @@ Todas as tabelas são reais e persistentes (``CREATE TABLE IF NOT EXISTS``), nun
 *temp views*. Este arquivo é a única fonte do esquema. Para trocar ``CLUSTER BY`` por
 ``PARTITIONED BY (monitor_name)`` em runtimes anteriores ao DBR 13.3, altere
 ``CLUSTERING``.
+
+Modo de teste (``local_dir``): as mesmas quatro tabelas, com o mesmo esquema, são gravadas
+como Parquet em ``<local_dir>/<catalog>.<schema>.<prefix>_<tabela>/``. Serve para testar
+localmente, onde não há Delta nem Unity Catalog; não deve ser usado em produção.
 """
 
 import os
@@ -11,7 +15,8 @@ import re
 from datetime import datetime
 
 import pandas as pd
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql.types import StructType
 
 from drift_monitor.comparison import clean
 
@@ -117,17 +122,47 @@ def create_table_sql(table: str, full_name: str) -> str:
     )
 
 
-def ensure_tables(spark: SparkSession, names: dict[str, str]) -> None:
-    """Cria as tabelas que ainda não existem."""
+def table_schema(spark: SparkSession, table: str) -> StructType:
+    """Esquema Spark de uma das tabelas, derivado do mesmo DDL usado no ``CREATE TABLE``."""
+    return spark.createDataFrame([], COLUMNS[table].strip()).schema
+
+
+def local_table_path(local_dir: str, full_name: str) -> str:
+    """Pasta Parquet que simula a tabela ``full_name`` no modo de teste."""
+    return os.path.join(local_dir, full_name)
+
+
+def ensure_tables(spark: SparkSession, names: dict[str, str], local_dir: str | None = None) -> None:
+    """Cria as tabelas que ainda não existem (no modo de teste, a pasta surge no 1º append)."""
+    if local_dir:
+        return
     for table, full_name in names.items():
         spark.sql(create_table_sql(table, full_name))
 
 
-def append_table(spark: SparkSession, pdf: pd.DataFrame, full_name: str) -> None:
-    """Acrescenta linhas (append) a uma tabela, respeitando o esquema dela."""
-    schema = spark.table(full_name).schema
-    rows = clean(pdf)[schema.fieldNames()]
-    spark.createDataFrame(rows, schema=schema).write.mode("append").saveAsTable(full_name)
+def append_table(
+    spark: SparkSession, pdf: pd.DataFrame, table: str, names: dict[str, str], local_dir: str | None = None
+) -> None:
+    """Acrescenta linhas (append) a uma das tabelas, sempre com o esquema do DDL."""
+    schema = table_schema(spark, table)
+    df = spark.createDataFrame(clean(pdf)[schema.fieldNames()], schema=schema)
+    if local_dir:
+        df.write.mode("append").parquet(local_table_path(local_dir, names[table]))
+    else:
+        df.write.mode("append").saveAsTable(names[table])
+
+
+def read_table(spark: SparkSession, table: str, names: dict[str, str], local_dir: str | None = None) -> DataFrame:
+    """Lê uma das tabelas (Delta ou, no modo de teste, a pasta Parquet).
+
+    No modo de teste, uma tabela ainda não gravada é devolvida vazia, com o esquema correto.
+    """
+    if not local_dir:
+        return spark.table(names[table])
+    path = local_table_path(local_dir, names[table])
+    if not os.path.exists(path):
+        return spark.createDataFrame([], table_schema(spark, table))
+    return spark.read.parquet(path)
 
 
 def source_delta_version(spark: SparkSession, table: str | None) -> int | None:
@@ -176,10 +211,12 @@ def write_run_folder(
     return folder
 
 
-def read_observations(spark: SparkSession, names: dict[str, str] | None, monitor_name: str) -> pd.DataFrame:
+def read_observations(
+    spark: SparkSession, names: dict[str, str] | None, monitor_name: str, local_dir: str | None = None
+) -> pd.DataFrame:
     """Observações registradas para o monitor (vazio se não houver tabelas)."""
     columns = ["created_ts", "feature", "safra", "snapshot", "text", "author"]
     if not names:
         return pd.DataFrame(columns=columns)
-    rows = spark.table(names["observations"]).where(f"monitor_name = '{monitor_name}'").select(*columns)
-    return rows.orderBy("created_ts").toPandas()
+    rows = read_table(spark, "observations", names, local_dir).where(f"monitor_name = '{monitor_name}'")
+    return rows.select(*columns).orderBy("created_ts").toPandas()

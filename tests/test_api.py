@@ -95,3 +95,33 @@ def test_sensitive_column_by_default_rule(spark):
     df = spark.createDataFrame([("2024-01", "123", 1.0)], "safra string, nr_cpf_raiz string, renda double")
     with pytest.raises(ValueError, match="sensíveis"):
         monitor_safras(df, "teste", "safra", ["nr_cpf_raiz"])
+
+
+def test_tables_simulated_as_parquet(data, tmp_path):
+    from drift_monitor import add_observation
+    from drift_monitor.storage import read_table, table_names
+
+    tables = {"output_catalog": "risco", "output_schema": "monitoring", "table_prefix": "teste",
+              "local_tables_dir": str(tmp_path)}
+    names = table_names("risco", "monitoring", "teste")
+    add_observation("Troca de fornecedor.", "teste", "teste_parquet", feature="score_bureau", **tables)
+
+    one_photo = data.where("dt_foto = '2025-01-05'")
+    first = monitor_safras(one_photo, "teste_parquet", "safra", ["score_bureau"], id_col="cpf_hash",
+                           output_dir=str(tmp_path / "out"), **tables)
+    monitor_safras(one_photo, "teste_parquet", "safra", ["score_bureau"], **tables)
+
+    assert sorted(os.listdir(tmp_path)) == sorted(list(names.values()) + ["out"])
+    runs = read_table(data.sparkSession, "runs", names, str(tmp_path))
+    assert runs.count() == 2
+    semaforo = read_table(data.sparkSession, "semaforo", names, str(tmp_path))
+    assert semaforo.where(f"run_id = '{first.run_id}'").count() == len(first.semaforo)
+    metrics = read_table(data.sparkSession, "metrics", names, str(tmp_path))
+    assert metrics.where("feature = 'cpf_hash' and metric != 'dup_ids'").count() == 0
+    html = open(os.path.join(first.report_path, "report.html"), encoding="utf-8").read()
+    assert "Troca de fornecedor." in html
+
+
+def test_local_tables_dir_requires_table_names(data, tmp_path):
+    with pytest.raises(ValueError, match="local_tables_dir"):
+        monitor_safras(data, "teste", "safra", ["renda"], local_tables_dir=str(tmp_path))

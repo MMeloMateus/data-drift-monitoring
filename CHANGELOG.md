@@ -2,6 +2,15 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.2.0] - 2026-12-06
+
+### Adicionado
+- Parâmetro `local_tables_dir` (monitores e `add_observation`): simula as quatro tabelas em Parquet para testes locais, com o mesmo esquema das tabelas Delta.
+- `storage.read_table` para ler as tabelas (Delta ou Parquet de teste).
+
+### Alterado
+- O esquema usado na gravação passa a vir sempre do DDL de `storage.py` (fonte única), e não da tabela já existente.
+
 ## [0.1.0] - 2026-12-06
 
 ### Adicionado

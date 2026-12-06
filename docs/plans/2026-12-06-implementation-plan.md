@@ -1,5 +1,4 @@
 # Data Drift Monitoring — Plano de Implementação
-
 **Objetivo:** implementar o pacote `drift_monitor` descrito no design.
 
 **Arquitetura:** o Spark lê a base e produz apenas agregados (`profiling.py`). A
