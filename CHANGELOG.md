@@ -2,6 +2,16 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.0] - 2026-12-06
+
+### Adicionado
+- Versão copiar-e-colar: `dist/drift_monitor_standalone.py`, gerada por `scripts/build_standalone.py`, para uso sem Git folder.
+- Guia `docs/guia_copiar_e_colar.md`, incluindo ambientes sem `jinja2`/`plotly`.
+- Contexto do problema, público-alvo e critério de sucesso no README.
+
+### Alterado
+- `jinja2` e `plotly` passam a ser opcionais: sem eles, o monitoramento roda e apenas o `report.html` não é gerado (com aviso).
+
 ## [0.2.0] - 2026-12-06
 
 ### Adicionado

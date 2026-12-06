@@ -3,17 +3,26 @@
 Privacidade: tudo o que entra aqui fica visível no "inspecionar elemento". Por isso a
 função recebe **apenas agregados** já filtrados (``storage.shareable_metrics``): sem
 linhas individuais, sem ids, sem mínimo/máximo, com grupos pequenos suprimidos.
+
+``jinja2`` e ``plotly`` são opcionais: sem eles, ``REPORT_LIBS_AVAILABLE`` fica falso e o
+monitoramento roda normalmente, apenas sem gerar o HTML (tabelas e CSVs continuam).
 """
 
 import json
 import os
 
 import pandas as pd
-import plotly.graph_objects as go
-from jinja2 import Environment, FileSystemLoader, select_autoescape
-from plotly.offline import get_plotlyjs
 
 from drift_monitor.comparison import clean
+
+try:
+    import plotly.graph_objects as go
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+    from plotly.offline import get_plotlyjs
+
+    REPORT_LIBS_AVAILABLE = True
+except ImportError:  # ambiente sem jinja2/plotly: o relatório HTML é pulado
+    REPORT_LIBS_AVAILABLE = False
 
 TEMPLATES = os.path.join(os.path.dirname(__file__), "templates")
 COLORS = {"verde": "#2e7d32", "amarelo": "#f9a825", "vermelho": "#c62828", "sem_referencia": "#9e9e9e"}

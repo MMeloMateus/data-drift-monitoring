@@ -3,11 +3,42 @@
 Ferramenta em PySpark para monitorar a estabilidade de bases de features no Databricks,
 voltada a analistas de dados e times de Machine Learning.
 
-Em ambientes com o data lake em amadurecimento, ou que consomem dados de terceiros,
-dados históricos podem ser alterados sem aviso em reprocessamentos. Uma prática comum de
-controle é empilhar fotos da base. Esta ferramenta analisa cada foto nova e identifica
-**quais safras mudaram, em quais features e quanto**, gravando o resultado em tabelas
-Delta auditáveis e num relatório HTML.
+## O problema
+
+Em ambientes com o data lake ainda em amadurecimento, ou que consomem dados de terceiros,
+dados históricos podem ser alterados sem aviso prévio. Num reprocessamento, um fornecedor
+pode reenviar a base completa, alterar a forma de carga ou corrigir uma regra de negócio.
+Nesses casos, safras já consolidadas passam a ter valores diferentes. Quando a alteração é
+identificada tarde, os relatórios deixam de refletir os dados vigentes, as análises perdem
+a reprodutibilidade e os modelos treinados sobre a versão anterior perdem a referência.
+
+Uma prática comum de controle é **empilhar fotos**: a cada carga ou reprocessamento,
+salva-se uma nova foto da base, identificada pela data, junto às anteriores. Empilhar,
+porém, apenas preserva o histórico. Ainda é necessário analisar cada nova foto e
+identificar o que mudou.
+
+## Público-alvo
+
+Analistas de dados em geral, com foco principal em cientistas de dados e times de Machine
+Learning, que dependem da estabilidade das bases de features para treinar, validar e
+monitorar modelos.
+
+## O que este projeto faz
+
+O Data Drift Monitoring automatiza essa análise. Ele roda em PySpark no Databricks e foi
+projetado para ser executado por um Job logo após cada atualização da base empilhada:
+
+- **Uso principal, `monitor_snapshots`:** compara cada foto nova com as anteriores, safra a
+  safra, e aponta quais safras antigas mudaram, em quais features e quanto;
+- **Uso secundário, `monitor_safras`:** com uma única foto, faz a análise exploratória da
+  evolução das features ao longo das safras;
+- grava tudo em tabelas Delta auditáveis, que servem de fonte para uma sala do Databricks
+  Genie (caso de uso de IA: "o que mudou na base X e quando?");
+- gera um relatório HTML para stakeholders, sem ficar preso a ele;
+- tem código simples o suficiente para ser mantido por profissionais em início de carreira.
+
+**Critério de sucesso:** alterações em dados históricos são identificadas na mesma data em
+que a nova foto é carregada, antes de afetarem modelos, análises ou relatórios.
 
 O design completo está em [`docs/design/2026-12-06-design.md`](docs/design/2026-12-06-design.md).
 
@@ -26,16 +57,25 @@ O design completo está em [`docs/design/2026-12-06-design.md`](docs/design/2026
 | Python ≥ 3.10 | linguagem |
 | PySpark ≥ 3.5 (o do Databricks Runtime) | leitura e agregação da base; nenhuma linha individual sai do Spark |
 | pandas | manipulação **apenas dos agregados** (comparação, semáforo, CSV) |
-| jinja2 | template do relatório HTML |
-| plotly | gráficos do relatório (plotly.js embutido no HTML) |
+| jinja2 (opcional) | template do relatório HTML |
+| plotly (opcional) | gráficos do relatório (plotly.js embutido no HTML) |
 | Delta Lake + Unity Catalog | tabelas de artefatos |
 | pytest | testes locais |
 
 No Databricks, `pandas` e `jinja2` já vêm no runtime; `plotly` costuma vir e, se não
-vier, basta `%pip install plotly`. Requer Databricks Runtime 13.3 LTS ou superior
+vier, basta `%pip install plotly`. Sem `jinja2` ou `plotly`, o monitoramento funciona
+normalmente e apenas o `report.html` deixa de ser gerado (tabelas e CSVs continuam). Requer Databricks Runtime 13.3 LTS ou superior
 (por causa do `CLUSTER BY`; ver `drift_monitor/storage.py` para runtimes anteriores).
 
 ## Uso no Databricks
+
+Há duas formas de uso: **Git folder** (abaixo) ou **copiar e colar**, para quem não tem
+acesso a Git folders. Para a segunda, siga o
+[guia de copiar e colar](docs/guia_copiar_e_colar.md): todo o pacote está num único
+arquivo, [`dist/drift_monitor_standalone.py`](dist/drift_monitor_standalone.py).
+
+### Com Git folder
+
 
 1. Clone este repositório como **Git folder** no workspace.
 2. Num notebook dentro do repositório:
@@ -123,3 +163,11 @@ read_table(spark, "semaforo", names, "examples/output/tables").show()
 ```
 
 Em produção, omita `local_tables_dir`: as tabelas são Delta no Unity Catalog.
+
+**Arquivo copiar-e-colar.** Depois de alterar o pacote, gere o arquivo único de novo e
+versione-o junto com a mudança (o teste `tests/test_standalone.py` falha se estiver
+desatualizado):
+
+```powershell
+.venv\Scripts\python.exe scripts\build_standalone.py
+```

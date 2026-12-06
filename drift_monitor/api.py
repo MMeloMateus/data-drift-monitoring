@@ -9,6 +9,7 @@ Os dois modos executam o mesmo fluxo (``_run``); muda apenas o eixo comparado:
 import json
 import re
 import uuid
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -19,7 +20,7 @@ from pyspark.sql import functions as F
 from drift_monitor import __version__, storage
 from drift_monitor.comparison import compare, id_churn, reference_map
 from drift_monitor.profiling import KEYS, decile_edges, profile
-from drift_monitor.report import render_report
+from drift_monitor.report import REPORT_LIBS_AVAILABLE, render_report
 from drift_monitor.sensitive_columns import find_sensitive
 from drift_monitor.traffic_light import classify, validate_thresholds
 
@@ -223,11 +224,15 @@ def _run(**p) -> MonitorResult:
 
     report_path = None
     if p["output_dir"]:
-        observations = storage.read_observations(spark, names, p["monitor_name"], local_dir)
-        html = render_report(
-            {**run_info, "params": json.loads(run_info["params_json"]), "min_group_size": p["min_group_size"]},
-            storage.shareable_metrics(metrics), semaforo, observations, thresholds,
-        )
+        html = None
+        if REPORT_LIBS_AVAILABLE:
+            observations = storage.read_observations(spark, names, p["monitor_name"], local_dir)
+            html = render_report(
+                {**run_info, "params": json.loads(run_info["params_json"]), "min_group_size": p["min_group_size"]},
+                storage.shareable_metrics(metrics), semaforo, observations, thresholds,
+            )
+        else:
+            warnings.warn("jinja2/plotly não instalados: report.html não foi gerado; tabelas e CSVs foram gravados.")
         report_path = storage.write_run_folder(p["output_dir"], p["monitor_name"], run_ts, run_id,
                                                metrics, semaforo, html)
     return MonitorResult(run_id, metrics, semaforo, report_path)

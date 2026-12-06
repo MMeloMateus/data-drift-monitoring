@@ -125,3 +125,13 @@ def test_tables_simulated_as_parquet(data, tmp_path):
 def test_local_tables_dir_requires_table_names(data, tmp_path):
     with pytest.raises(ValueError, match="local_tables_dir"):
         monitor_safras(data, "teste", "safra", ["renda"], local_tables_dir=str(tmp_path))
+
+
+def test_without_report_libraries_still_writes_csv(data, tmp_path, monkeypatch):
+    import drift_monitor.api as api
+
+    monkeypatch.setattr(api, "REPORT_LIBS_AVAILABLE", False)
+    with pytest.warns(UserWarning, match="jinja2/plotly"):
+        result = monitor_safras(data.where("dt_foto = '2025-01-05'"), "sem_libs", "safra", ["idade"],
+                                output_dir=str(tmp_path))
+    assert sorted(os.listdir(result.report_path)) == ["metrics.csv", "semaforo.csv"]
