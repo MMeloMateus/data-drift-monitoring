@@ -1,9 +1,15 @@
-"""Gerador de dados sintéticos de crédito, com drift injetado em pontos conhecidos.
+"""Geradores de dados sintéticos, com drift injetado em pontos conhecidos.
 
-Serve para demonstração (HTML de exemplo) e para os testes ponta a ponta. Cada foto
-(``dt_foto``) contém novamente todas as safras, como numa base empilhada.
+Servem para demonstração (HTML de exemplo) e para os testes ponta a ponta. O monitor
+não depende de domínio: os exemplos usam crédito e uma base genérica em painel apenas
+para ilustrar.
 
-Drift injetado:
+* ``make_credit_data``: base empilhada (cada foto ``dt_foto`` contém de novo todas as
+  safras), para o modo fotos;
+* ``make_panel_data``: os mesmos ids observados mês a mês, para o monitoramento de ids
+  no modo safras.
+
+Drift injetado em ``make_credit_data``:
 
 ======================  ==============================================================
 Coluna                  Comportamento
@@ -96,4 +102,51 @@ def make_credit_data(
         .otherwise(F.col("qtd_consultas")).alias("qtd_consultas"),
         "idade",
         "uf",
+    )
+
+
+PANEL_UNJUSTIFIED_MONTH = 8  # 9º mês: parte dos ids some sem mudança de estado
+
+
+def make_panel_data(
+    spark: SparkSession,
+    n_months: int = 12,
+    n_ids: int = 3000,
+    seed: int = 7,
+) -> DataFrame:
+    """Gera uma base em painel (os mesmos ids observados mês a mês), de domínio genérico.
+
+    Serve para demonstrar o monitoramento de ids no modo safras (uma única foto):
+
+    * cerca de 5% dos ids têm uma **mudança de estado** (``estado`` passa de um número
+      para outro) num mês aleatório e deixam de aparecer no mês seguinte: saídas
+      **com justificativa**;
+    * cerca de 3% dos ids deixam de aparecer no 9º mês **sem mudança de estado**: saídas
+      **sem justificativa**, que o semáforo deve apontar;
+    * ``valor`` e ``canal`` são estáveis.
+
+    Returns:
+        DataFrame com ``mes_ref, id_entidade, estado, valor, canal``.
+    """
+    ids = spark.range(n_ids).select(
+        F.col("id"),
+        F.substring(F.sha2(F.concat(F.lit("entidade-"), F.col("id").cast("string")), 256), 1, 16).alias("id_entidade"),
+        (F.floor(F.rand(seed) * 3) + 1).cast("int").alias("estado_inicial"),
+        F.rand(seed + 1).alias("r_saida"),
+        (F.lit(2) + F.floor(F.rand(seed + 2) * (n_months - 4))).cast("int").alias("mes_mudanca"),
+    )
+    months = spark.range(n_months).select(F.col("id").cast("int").alias("m"))
+    with_state_change = F.col("r_saida") < 0.05
+    unjustified = (F.col("r_saida") >= 0.05) & (F.col("r_saida") < 0.08)
+    panel = ids.crossJoin(months).where(
+        ~(with_state_change & (F.col("m") > F.col("mes_mudanca")))
+        & ~(unjustified & (F.col("m") >= PANEL_UNJUSTIFIED_MONTH))
+    )
+    return panel.select(
+        F.date_format(F.add_months(F.lit("2024-01-01").cast("date"), F.col("m")), "yyyy-MM").alias("mes_ref"),
+        "id_entidade",
+        F.when(with_state_change & (F.col("m") >= F.col("mes_mudanca")), F.col("estado_inicial") + 3)
+        .otherwise(F.col("estado_inicial")).alias("estado"),
+        F.round(F.exp(F.lit(5.0) + 0.5 * F.randn(seed + 3)), 2).alias("valor"),
+        F.when(F.rand(seed + 4) < 0.6, "digital").otherwise("presencial").alias("canal"),
     )

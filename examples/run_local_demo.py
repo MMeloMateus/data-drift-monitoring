@@ -18,7 +18,7 @@ os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
 from pyspark.sql import SparkSession  # noqa: E402
 
 from drift_monitor import monitor_safras, monitor_snapshots  # noqa: E402
-from drift_monitor.synthetic import make_credit_data  # noqa: E402
+from drift_monitor.synthetic import make_credit_data, make_panel_data  # noqa: E402
 
 OUTPUT = os.path.join(ROOT, "examples", "output")
 TABLES = {"output_catalog": "demo", "output_schema": "monitoring", "table_prefix": "drift",
@@ -26,7 +26,7 @@ TABLES = {"output_catalog": "demo", "output_schema": "monitoring", "table_prefix
 
 
 def main() -> None:
-    """Executa os dois modos sobre a base sintética e imprime o caminho dos relatórios."""
+    """Executa os dois modos e o monitoramento de ids sobre bases sintéticas."""
     spark = SparkSession.builder.master("local[*]").config("spark.ui.enabled", "false").getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
     base = make_credit_data(spark, n_safras=12, n_snapshots=3, n_per_safra=3000).cache()
@@ -41,8 +41,14 @@ def main() -> None:
         base.where("dt_foto = '2025-01-05'"), "demo_safras", "safra", ["score_bureau", "qtd_consultas", "idade"],
         binned={"renda": "renda_bin"}, categorical=["uf"], output_dir=OUTPUT, **TABLES,
     )
+    ids = monitor_safras(
+        make_panel_data(spark), "demo_ids", "mes_ref", ["valor"], categorical=["canal"],
+        id_col="id_entidade", state_cols=["estado"],
+        thresholds={"default": {"ids_lost_unjustified_pct": (0.01, 0.02)}}, output_dir=OUTPUT, **TABLES,
+    )
     print("Modo fotos:", snapshots.report_path)
     print("Modo safras:", safras.report_path)
+    print("Ids:", ids.report_path)
     print("Tabelas (Parquet):", TABLES["local_tables_dir"])
     spark.stop()
 

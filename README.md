@@ -32,6 +32,9 @@ projetado para ser executado por um Job logo após cada atualização da base em
   safra, e aponta quais safras antigas mudaram, em quais features e quanto;
 - **Uso secundário, `monitor_safras`:** com uma única foto, faz a análise exploratória da
   evolução das features ao longo das safras;
+- **monitoramento de ids:** conta quantos ids somem de um período para o outro e separa as
+  saídas com justificativa (houve mudança numa coluna de estado) das saídas sem
+  justificativa, sem nunca expor qual id foi;
 - grava tudo em tabelas Delta auditáveis, que servem de fonte para uma sala do Databricks
   Genie (caso de uso de IA: "o que mudou na base X e quando?");
 - gera um relatório HTML para stakeholders, sem ficar preso a ele;
@@ -49,6 +52,28 @@ O design completo está em [`docs/design/2026-12-06-design.md`](docs/design/2026
 | `monitor_snapshots` | **Uso principal.** Base com várias fotos empilhadas das mesmas safras: compara cada foto com a de referência, safra a safra. |
 | `monitor_safras` | Base com uma única foto: analisa a evolução das features ao longo das safras. |
 | `add_observation` | Registra um evento histórico (ex.: troca de fornecedor) que explica um drift. |
+
+## Exemplo de relatório
+
+Relatórios gerados pelo próprio monitor sobre as bases sintéticas do projeto
+(`examples/run_local_demo.py`). O HTML é um único arquivo, abre offline e traz um seletor:
+**Visão geral** (aberta por padrão) e uma feature por vez. Para abrir direto numa feature,
+use `report.html#<feature>`.
+
+**Visão geral, modo fotos empilhadas.** Na foto mais recente, `qtd_consultas` passou a
+ter nulos, o de-para de `renda_bin` mudou e parte dos ids sumiu:
+
+![Visão geral do relatório](docs/img/relatorio_visao_geral.png)
+
+**Uma feature selecionada.** PSI contra a referência, distribuição por safra, nulos e,
+para o par raw/binada, a distribuição por bin e a média da raw dentro de cada bin:
+
+![Análise de uma feature](docs/img/relatorio_feature.png)
+
+**Monitoramento de ids, modo safras.** Saídas após mudança de estado são separadas das
+saídas sem justificativa; apenas 2024-09 fica vermelho. Nenhum id aparece no relatório:
+
+![Monitoramento de ids](docs/img/relatorio_ids.png)
 
 ## Arquitetura do código
 
@@ -151,14 +176,67 @@ alguma tabela em outro catálogo ou esquema, use `output_tables`, ex.:
 
 Limites `(amarelo, vermelho)` por regra, configuráveis por feature. Só o PSI vem ligado
 por padrão (0,10 / 0,25). Regras opcionais: `mean_pct` (variação relativa da média),
-`null_pp` (variação de nulos, em p.p.), `bin_mean_pct` (mudança no de-para raw/binada) e
-`ids_lost_pct` (ids que sumiram entre fotos). A cor final é a pior entre as regras.
+`null_pp` (variação de nulos, em p.p.), `bin_mean_pct` (mudança no de-para raw/binada),
+`ids_lost_pct` (ids que sumiram) e `ids_lost_unjustified_pct` (ids que sumiram sem
+mudança de estado). A cor final é a pior entre as regras.
+
+O semáforo é um módulo independente ([`drift_monitor/traffic_light.py`](drift_monitor/traffic_light.py),
+usa apenas `pandas`) e pode ser reaproveitado em qualquer tabela de indicadores:
+
+```python
+from drift_monitor.traffic_light import classify, validate_thresholds
+
+limites = validate_thresholds({"default": {"atraso_pct": (0.05, 0.10)}},
+                              rules=["atraso_pct"], defaults={"default": {}})
+resultado = classify(tabela, limites, key_col="indicador", reference_col=None)
+# resultado ganha as colunas "cor" (verde/amarelo/vermelho) e "triggered_by"
+```
+
+## Monitoramento de ids
+
+Com `id_col`, o monitor compara os ids de cada período com os do período de referência,
+nos dois modos (entre safras de uma mesma foto, ou entre fotos de uma mesma safra), e
+registra em `semaforo`:
+
+| Coluna | Significado |
+|---|---|
+| `ids_lost_pct` | fração dos ids da referência que não aparecem no período atual |
+| `ids_new_pct` | fração dos ids do período atual que não estavam na referência |
+| `ids_lost_justified_pct` | ids que sumiram **após uma mudança de estado** |
+| `ids_lost_unjustified_pct` | ids que sumiram **sem mudança de estado** |
+
+**Justificativa por mudança de estado.** Em `state_cols`, informe uma ou mais colunas cujo
+valor, ao mudar, explica a saída do id da base (por exemplo, um código de situação que
+passa de `3` para `7`). A coluna pode ter qualquer tipo: vale qualquer mudança de valor,
+inclusive de ou para nulo, em qualquer ponto do histórico do id antes da saída. Não é
+preciso que a coluna seja binária.
+
+```python
+monitor_safras(
+    "catalogo.esquema.base_mensal", "base_mensal", safra_col="mes_ref",
+    features=["valor"], categorical=["canal"],
+    id_col="id_entidade", state_cols=["estado"],
+    thresholds={"default": {"ids_lost_unjustified_pct": (0.01, 0.02)}},
+)
+```
+
+**Barreira de privacidade dos ids.** O `id_col` pode ser uma coluna sensível (CPF, CNPJ ou
+outro documento): é o único uso permitido de uma coluna sensível. Nesse papel:
+
+* o id e as `state_cols` são usados apenas dentro do Spark, em joins e contagens;
+* somente frações por período saem do Spark; nenhum valor de id ou de estado é coletado,
+  gravado em tabela ou CSV, ou exibido no HTML;
+* o mesmo id não pode ser usado como feature, categórica ou coluna de safra/foto: a
+  chamada falha com erro, pois isso exporia a distribuição dos seus valores;
+* o teste `tests/test_ids.py` verifica que nenhum valor de id aparece nas saídas.
 
 ## Privacidade
 
 * Colunas sensíveis (regra padrão em `drift_monitor/sensitive_columns.py` + `sensitive_cols`)
   nunca são lidas para cálculo; passá-las como feature gera erro.
-* Valores de `id_col` nunca são gravados em tabela, CSV ou HTML.
+* Valores de `id_col` e de `state_cols` nunca são gravados em tabela, CSV ou HTML; o id
+  pode ser uma coluna sensível, mas apenas para contagens (ver
+  [Monitoramento de ids](#monitoramento-de-ids)).
 * HTML e CSV não contêm mínimo/máximo; grupos com menos de `min_group_size` (padrão 20)
   registros são suprimidos.
 

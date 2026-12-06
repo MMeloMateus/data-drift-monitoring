@@ -54,7 +54,7 @@ monitor_safras(...)     ─┴─► _run(...)                                  
    │        └─ _duplicated_ids                                contagem de ids duplicados
    ├─  8. reference_map .................. comparison.py      liga cada período à sua referência
    ├─  9. compare ........................ comparison.py      PSI, mean_pct, null_pp, bin_mean_pct
-   ├─ 10. id_churn ....................... comparison.py      só no modo fotos, com id_col
+   ├─ 10. id_churn ....................... comparison.py      com id_col: ids que sumiram/surgiram
    ├─ 11. classify ....................... traffic_light.py   verde / amarelo / vermelho
    ├─ 12. suppress ....................... storage.py         anula grupos com n < min_group_size
    ├─ 13. _run_info ...................... api.py             linha de auditoria da execução
@@ -85,7 +85,7 @@ add_observation(...) ─► table_names → ensure_tables → append_table("obse
 | `sensitive_columns.py` | regra padrão de colunas sensíveis | não | nomes de colunas → colunas proibidas |
 | `profiling.py` | estatísticas descritivas por safra e foto | **sim**, é a única leitura completa da base | DataFrame Spark → pandas longo (agregados) |
 | `comparison.py` | referência de cada período e métricas de comparação | apenas `id_churn` | agregados → comparações |
-| `traffic_light.py` | aplicação dos limites e definição da cor | não | comparações → `semaforo` |
+| `traffic_light.py` | aplicação dos limites e definição da cor; independente do restante, reaproveitável em qualquer tabela de indicadores | não | comparações → `semaforo` |
 | `storage.py` | esquema e gravação das tabelas, pasta da execução, supressão | apenas para gravar e ler tabelas | DataFrames pandas → Delta / Parquet / CSV |
 | `report.py` | montagem do HTML (Python puro; gráficos com plotly opcional) | não | agregados → texto HTML |
 | `synthetic.py` | base sintética com drift injetado | sim | parâmetros → DataFrame Spark |
@@ -103,8 +103,11 @@ Agregados (pandas, milhares de linhas)  ──►  comparison  ──►  traffi
 
 - Somente `profiling.py` e `comparison.id_churn` leem a base completa, e ambos devolvem
   apenas agregados (contagens, médias, quantis, proporções).
-- Nenhuma linha individual, nenhum valor de `id_col` e nenhuma coluna sensível atravessa
-  essa fronteira.
+- Nenhuma linha individual, nenhum valor de `id_col` ou de `state_cols` e nenhuma coluna
+  sensível atravessa essa fronteira. O `id_col` pode ser uma coluna sensível justamente
+  por isso: ele só é usado em joins e contagens dentro do Spark (`comparison.id_churn` e
+  `profiling._duplicated_ids`), e `api._validate_columns` impede que ele seja usado como
+  feature.
 - Do lado do pandas, o volume é pequeno, o que mantém o código simples e sem risco de
   estouro de memória.
 

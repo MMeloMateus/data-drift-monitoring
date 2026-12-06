@@ -2,6 +2,7 @@ import math
 
 import pandas as pd
 import pytest
+from pyspark.sql import functions as F
 
 from drift_monitor.comparison import compare, id_churn, psi, reference_map
 
@@ -80,7 +81,21 @@ def test_id_churn_only_returns_rates(spark):
         "safra string, snapshot string, cpf string",
     )
     refs = reference_map(_points([("2024-01", "f1"), ("2024-01", "f2")]), "snapshot", "previous")
-    churn = id_churn(spark, df, "cpf", refs)
-    assert list(churn.columns) == ["safra", "snapshot", "ids_lost_pct", "ids_new_pct"]
+    churn = id_churn(spark, df, "cpf", refs, "snapshot")
+    assert list(churn.columns) == ["safra", "snapshot", "ids_lost_pct", "ids_new_pct",
+                                   "ids_lost_justified_pct", "ids_lost_unjustified_pct"]
     assert churn.iloc[0]["ids_lost_pct"] == pytest.approx(0.5)
     assert churn.iloc[0]["ids_new_pct"] == pytest.approx(0.5)
+    assert churn.iloc[0]["ids_lost_justified_pct"] is None
+
+
+def test_id_churn_state_change_justifies_exit_in_safras_mode(spark):
+    rows = [("2024-01", "a", 1), ("2024-01", "b", 1), ("2024-02", "a", 9), ("2024-02", "b", 1), ("2024-03", "c", 1)]
+    df = spark.createDataFrame(rows, "safra string, cpf string, estado int").withColumn("snapshot", F.lit(None).cast("string"))
+    refs = reference_map(_points([("2024-01", None), ("2024-02", None), ("2024-03", None)]), "safra", "previous")
+    churn = id_churn(spark, df, "cpf", refs, "safra", ["estado"]).set_index("safra")
+    assert churn.loc["2024-03", "ids_lost_pct"] == pytest.approx(1.0)
+    assert churn.loc["2024-03", "ids_lost_justified_pct"] == pytest.approx(0.5)  # "a": estado 1 -> 9
+    assert churn.loc["2024-03", "ids_lost_unjustified_pct"] == pytest.approx(0.5)  # "b": sem mudança
+    assert churn.loc["2024-02", "ids_lost_pct"] == 0
+    assert churn["snapshot"].isna().all()

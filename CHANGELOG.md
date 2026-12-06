@@ -2,6 +2,25 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.6.0] - 2026-12-06
+
+### Adicionado
+- Monitoramento de ids nos dois modos (antes, só entre fotos), com `state_cols`: ids que
+  sumiram após uma mudança de estado contam como saída justificada.
+- Colunas `ids_lost_justified_pct` e `ids_lost_unjustified_pct` na tabela `semaforo` e regra
+  `ids_lost_unjustified_pct` no semáforo.
+- Barreira de privacidade explícita: `id_col` pode ser coluna sensível, mas apenas para
+  contagens; usá-lo como feature gera erro.
+- `make_panel_data`: base sintética genérica em painel.
+- Semáforo reaproveitável em qualquer tabela (`classify` com `key_col`/`reference_col`).
+
+### Alterado
+- Relatório HTML com novo visual e seletor: "Visão geral" e uma feature por vez.
+
+### Migração
+- Tabelas `semaforo` criadas antes desta versão precisam das duas colunas novas
+  (`ALTER TABLE ... ADD COLUMNS`, ver `docs/guia_databricks.md`).
+
 ## [0.5.0] - 2026-12-06
 
 ### Adicionado

@@ -17,7 +17,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from drift_monitor import __version__, storage
-from drift_monitor.comparison import compare, id_churn, reference_map
+from drift_monitor.comparison import ID_COLUMNS, compare, id_churn, reference_map
 from drift_monitor.profiling import KEYS, decile_edges, profile
 from drift_monitor.report import render_report
 from drift_monitor.sensitive_columns import find_sensitive
@@ -54,6 +54,7 @@ def monitor_snapshots(
     binned: dict[str, str] | None = None,
     categorical: list[str] = (),
     id_col: str | None = None,
+    state_cols: list[str] = (),
     sensitive_cols: list[str] = (),
     reference: str = "previous",
     thresholds: dict | None = None,
@@ -75,7 +76,13 @@ def monitor_snapshots(
         features: features numéricas (raw).
         binned: de-para raw -> coluna binada. As raws entram em ``features`` automaticamente.
         categorical: colunas categóricas (no máximo 30 categorias cada).
-        id_col: coluna de id; usada só para contar duplicados e ids que sumiram/surgiram.
+        id_col: coluna de id. Pode ser uma coluna sensível (ex.: documento): é usada apenas
+            dentro do Spark para contar duplicados e ids que sumiram ou surgiram entre o
+            período de referência e o atual. Nenhum valor de id é gravado ou exibido.
+        state_cols: colunas de estado (qualquer tipo). Um id que sumiu é considerado
+            **com justificativa** se o valor de alguma delas mudou no histórico do id
+            (ex.: um código de situação que passou de 3 para 7). Exige ``id_col``. Como o
+            id, essas colunas só entram nas contagens e nunca são gravadas.
         sensitive_cols: colunas sensíveis da tabela, além da regra padrão (``sensitive_columns``).
         reference: ``"previous"`` (padrão, foto anterior), ``"first"`` ou uma data de foto.
         thresholds: limites do semáforo (ver ``traffic_light``).
@@ -103,6 +110,7 @@ def monitor_safras(
     binned: dict[str, str] | None = None,
     categorical: list[str] = (),
     id_col: str | None = None,
+    state_cols: list[str] = (),
     sensitive_cols: list[str] = (),
     reference: str = "previous",
     thresholds: dict | None = None,
@@ -165,9 +173,18 @@ def _validate_columns(columns: list[str], p: dict) -> None:
     used = [p["safra_col"], *p["features"], *p["binned"].values(), *p["categorical"]]
     if p["snapshot_col"]:
         used.append(p["snapshot_col"])
-    missing = [c for c in used + ([p["id_col"]] if p["id_col"] else []) if c not in columns]
+    # id_col e state_cols só participam de contagens (nunca são gravados nem exibidos).
+    counted = ([p["id_col"]] if p["id_col"] else []) + p["state_cols"]
+    missing = [c for c in used + counted if c not in columns]
     if missing:
         raise ValueError(f"Colunas inexistentes na tabela: {missing}.")
+    if p["state_cols"] and not p["id_col"]:
+        raise ValueError("state_cols exige id_col.")
+    exposed = [c for c in counted if c in used]
+    if exposed:
+        raise ValueError(f"{exposed} não pode ser feature nem coluna de safra/foto: id_col e state_cols "
+                         "servem apenas para contagens e seus valores nunca podem aparecer nas saídas.")
+    # A regra de colunas sensíveis vale para tudo o que vira estatística nas saídas.
     sensitive = set(find_sensitive(columns, p["sensitive_cols"]))
     blocked = [c for c in used if c in sensitive]
     if blocked:
@@ -190,6 +207,7 @@ def _run(**p) -> MonitorResult:
     p["binned"] = dict(p["binned"] or {})
     p["features"] = list(dict.fromkeys([*p["features"], *p["binned"]]))
     p["categorical"], p["sensitive_cols"] = list(p["categorical"]), list(p["sensitive_cols"])
+    p["state_cols"] = list(p["state_cols"])
     thresholds = validate_thresholds(p["thresholds"])
     names = storage.table_names(p["output_catalog"], p["output_schema"], p["table_prefix"], p["output_tables"])
     local_dir = p["local_tables_dir"]
@@ -205,6 +223,7 @@ def _run(**p) -> MonitorResult:
     # Só as colunas declaradas seguem adiante: colunas sensíveis ficam de fora já aqui.
     snapshot = F.col(p["snapshot_col"]).cast("string") if p["snapshot_col"] else F.lit(None).cast("string")
     kept = [*p["features"], *p["binned"].values(), *p["categorical"]] + ([p["id_col"]] if p["id_col"] else [])
+    kept += p["state_cols"]
     work = df.select(
         F.col(p["safra_col"]).cast("string").alias("safra"), snapshot.alias("snapshot"), *dict.fromkeys(kept)
     ).cache()
@@ -218,10 +237,9 @@ def _run(**p) -> MonitorResult:
         metrics = profile(work, p["features"], p["binned"], p["categorical"], p["id_col"], edges)
         refs = reference_map(points, axis, p["reference"])
         comparison = compare(metrics, refs)
-        if p["id_col"] and p["mode"] == "snapshots":
-            churn = id_churn(spark, work, p["id_col"], refs).assign(feature_kind="id")
-            comparison = comparison.drop(columns=["ids_lost_pct", "ids_new_pct"]).merge(
-                churn, on=KEYS + ["feature_kind"], how="left")
+        if p["id_col"]:
+            churn = id_churn(spark, work, p["id_col"], refs, axis, p["state_cols"]).assign(feature_kind="id")
+            comparison = comparison.drop(columns=ID_COLUMNS).merge(churn, on=KEYS + ["feature_kind"], how="left")
         semaforo = classify(comparison, thresholds).assign(run_id=run_id, monitor_name=p["monitor_name"])
         metrics = storage.suppress(metrics, p["min_group_size"]).assign(run_id=run_id, monitor_name=p["monitor_name"])
         run_info = _run_info(spark, p, source, run_id, run_ts, work.count())

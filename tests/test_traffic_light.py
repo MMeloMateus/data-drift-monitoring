@@ -39,3 +39,16 @@ def test_without_reference():
 def test_invalid_thresholds(bad):
     with pytest.raises(ValueError):
         validate_thresholds(bad)
+
+
+def test_classify_reusable_on_any_metric_table():
+    from drift_monitor.traffic_light import worst
+
+    table = pd.DataFrame({"indicador": ["a", "b", "c"], "atraso_pct": [0.01, 0.07, -0.2]})
+    limits = validate_thresholds({"default": {"atraso_pct": (0.05, 0.10)}, "a": {"atraso_pct": (0.0, 0.005)}},
+                                 rules=["atraso_pct"], defaults={"default": {}})
+    result = classify(table, limits, key_col="indicador", reference_col=None)
+    assert result["cor"].tolist() == ["vermelho", "amarelo", "vermelho"]
+    assert worst(result["cor"]) == "vermelho"
+    with pytest.raises(ValueError, match="desconhecida"):
+        validate_thresholds({"default": {"psi": (0.1, 0.2)}}, rules=["atraso_pct"], defaults={"default": {}})

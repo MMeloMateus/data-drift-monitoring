@@ -208,7 +208,41 @@ FROM risco.monitoring.fs_pf_runs
 ORDER BY run_ts DESC;
 ```
 
-## 8. Registrar observações
+## 8. Monitorar ids que somem da base
+
+Com `id_col`, o monitor conta, para cada período, a fração de ids da referência que não
+aparecem mais (`ids_lost_pct`) e de ids novos (`ids_new_pct`). Funciona nos dois modos:
+entre safras de uma mesma foto (bases em painel, em que os mesmos ids aparecem mês a mês)
+e entre fotos de uma mesma safra.
+
+Para separar saídas esperadas de saídas inesperadas, informe em `state_cols` uma ou mais
+colunas de estado. Se o valor de alguma delas mudou no histórico do id antes da saída
+(qualquer mudança, de qualquer tipo, ex.: `3` para `7`), a saída conta como justificada:
+
+```python
+monitor_safras(
+    "risco.features.base_mensal", "base_mensal", safra_col="mes_ref",
+    features=["valor"], id_col="id_entidade", state_cols=["estado"],
+    thresholds={"default": {"ids_lost_unjustified_pct": (0.01, 0.02)}},
+)
+```
+
+O relatório ganha o quadro "Ids que sumiram e surgiram", e a tabela `semaforo` as colunas
+`ids_lost_justified_pct` e `ids_lost_unjustified_pct`.
+
+**Privacidade.** O `id_col` pode ser uma coluna sensível (CPF, CNPJ, documento): é usado
+apenas dentro do Spark para contagens, e nenhum valor de id ou de estado é gravado ou
+exibido. Usar o id como feature gera erro.
+
+**Tabelas criadas em versões anteriores à 0.6.0** não têm as duas colunas novas. Antes da
+primeira execução com esta versão, acrescente-as:
+
+```sql
+ALTER TABLE risco.monitoring.fs_pf_semaforo
+  ADD COLUMNS (ids_lost_justified_pct DOUBLE, ids_lost_unjustified_pct DOUBLE);
+```
+
+## 9. Registrar observações
 
 Quando um drift tem explicação conhecida (troca de fornecedor, mudança de regra, reprocesso
 planejado), registre-a. Ela passa a aparecer nos relatórios seguintes e fica disponível
@@ -225,7 +259,7 @@ add_observation(
 )
 ```
 
-## 9. Sala do Genie
+## 10. Sala do Genie
 
 1. Em *Genie → New*, adicione as tabelas `runs`, `metrics`, `semaforo` e `observations`.
 2. As colunas já têm descrição (`COMMENT`), que o Genie usa para interpretar as perguntas.
@@ -236,7 +270,7 @@ add_observation(
    ficaram vermelhas nos últimos três meses?"*, *"Existe observação registrada para
    score_bureau?"*
 
-## 10. Problemas comuns
+## 11. Problemas comuns
 
 | Mensagem | Causa e solução |
 |---|---|
@@ -246,3 +280,5 @@ add_observation(
 | `Informe output_catalog, output_schema e table_prefix juntos` | informe os três, nenhum, ou use `output_tables` |
 | `PERMISSION_DENIED` ao gravar | revise as permissões do passo 1 para o esquema de destino |
 | HTML sem gráficos | `plotly` não está instalado no cluster; ver passo 2 |
+| `... não pode ser feature nem coluna de safra/foto` | `id_col` e `state_cols` servem apenas para contagens; remova-os de `features`/`categorical` |
+| `state_cols exige id_col` | informe `id_col` junto com `state_cols` |

@@ -69,8 +69,10 @@ COLUMNS = {
   mean_pct        DOUBLE          COMMENT 'Variação relativa da média vs. referência, em fração (numeric).',
   null_pp         DOUBLE          COMMENT 'Variação do % de nulos, em pontos percentuais.',
   bin_mean_pct    DOUBLE          COMMENT 'Maior variação relativa (fração) da média da raw dentro de um mesmo bin: indica mudança no de-para.',
-  ids_lost_pct    DOUBLE          COMMENT 'Fração de ids da referência ausentes (id, modo fotos).',
-  ids_new_pct     DOUBLE          COMMENT 'Fração de ids novos em relação à referência (id, modo fotos).',
+  ids_lost_pct    DOUBLE          COMMENT 'Fração de ids da referência ausentes no período (id).',
+  ids_new_pct     DOUBLE          COMMENT 'Fração de ids novos em relação à referência (id).',
+  ids_lost_justified_pct   DOUBLE COMMENT 'Fração de ids da referência que sumiram após mudança em state_cols (id).',
+  ids_lost_unjustified_pct DOUBLE COMMENT 'Fração de ids da referência que sumiram sem mudança em state_cols (id).',
   cor             STRING NOT NULL COMMENT 'verde | amarelo | vermelho | sem_referencia.',
   triggered_by    STRING          COMMENT 'Regras que dispararam, ex.: psi>=0.25; mean_pct>=0.1.'""",
     "observations": """

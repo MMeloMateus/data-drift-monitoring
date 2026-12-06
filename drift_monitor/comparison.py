@@ -19,6 +19,7 @@ from drift_monitor.profiling import KEYS
 ANALYSIS = ["feature", "bin_col", "feature_kind"]
 COMPARISON_COLUMNS = KEYS + ANALYSIS + [
     "reference_value", "psi", "mean_pct", "null_pp", "bin_mean_pct", "ids_lost_pct", "ids_new_pct",
+    "ids_lost_justified_pct", "ids_lost_unjustified_pct",
 ]
 EPSILON = 1e-4
 
@@ -134,31 +135,86 @@ def compare(metrics: pd.DataFrame, ref_map: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=COMPARISON_COLUMNS)
 
 
-def id_churn(spark: SparkSession, df: DataFrame, id_col: str, ref_map: pd.DataFrame) -> pd.DataFrame:
-    """% de ids da referência que sumiram e % de ids novos, por período (modo fotos).
+ID_COLUMNS = ["ids_lost_pct", "ids_new_pct", "ids_lost_justified_pct", "ids_lost_unjustified_pct"]
 
-    Os ids nunca saem do Spark: o resultado tem apenas as contagens relativas.
+
+def id_churn(
+    spark: SparkSession,
+    df: DataFrame,
+    id_col: str,
+    ref_map: pd.DataFrame,
+    axis: str,
+    state_cols: list[str] = (),
+) -> pd.DataFrame:
+    """Ids da referência que sumiram e ids novos, por período (nos dois modos).
+
+    Um id "sumiu" quando está no período de referência e não está no período atual. Com
+    ``state_cols``, cada id que sumiu é classificado:
+
+    * **com justificativa**: o valor de alguma coluna de estado mudou em algum momento do
+      histórico do id, até o período atual (ex.: um código de situação que passou de 3
+      para 7). Qualquer mudança de valor conta, inclusive de/para nulo;
+    * **sem justificativa**: o estado nunca mudou e mesmo assim o id deixou de aparecer.
+
+    O histórico é a sequência de pontos do eixo anteriores ao atual: as safras da mesma
+    foto (modo safras) ou as fotos da mesma safra (modo fotos).
+
+    Privacidade: ids e estados são usados apenas dentro do Spark, em joins e contagens.
+    Somente frações por período saem desta função; nenhum valor de id é coletado.
+
+    Returns:
+        ``KEYS`` + ``ID_COLUMNS``, todas as frações sobre os ids da referência (exceto
+        ``ids_new_pct``, sobre os ids do período atual). As colunas de justificativa ficam
+        nulas quando ``state_cols`` não é informado.
     """
     pairs_pdf = clean(ref_map[ref_map["ref_safra"].notna()])
     if pairs_pdf.empty:
-        return pd.DataFrame(columns=KEYS + ["ids_lost_pct", "ids_new_pct"])
+        return pd.DataFrame(columns=KEYS + ID_COLUMNS)
+    other = "safra" if axis == "snapshot" else "snapshot"
+    # No modo safras a foto é nula; vira texto vazio só para os joins (nulo nunca casa em join).
     pairs = spark.createDataFrame(
-        pairs_pdf, "safra string, snapshot string, ref_safra string, ref_snapshot string"
+        pairs_pdf.fillna({"snapshot": "", "ref_snapshot": ""}),
+        "safra string, snapshot string, ref_safra string, ref_snapshot string",
     )
-    ids = df.select(*KEYS, F.col(id_col).alias("_id")).where(F.col("_id").isNotNull()).distinct()
+    state = (F.concat_ws("|", *[F.coalesce(F.col(c).cast("string"), F.lit("<nulo>")) for c in state_cols])
+             if state_cols else F.lit(""))
+    rows = df.where(F.col(id_col).isNotNull()).select(
+        "safra", F.coalesce("snapshot", F.lit("")).alias("snapshot"), F.col(id_col).alias("_id"),
+        state.alias("_state"),
+    )
+    ids = rows.select(*KEYS, "_id").distinct()
     current = ids.join(pairs, KEYS)
     previous = (
         ids.withColumnRenamed("safra", "ref_safra").withColumnRenamed("snapshot", "ref_snapshot")
         .join(pairs, ["ref_safra", "ref_snapshot"])
     )
-    lost = previous.join(current, KEYS + ["_id"], "left_anti").groupBy(*KEYS).agg(F.count("*").alias("lost"))
+    lost_ids = previous.join(current, KEYS + ["_id"], "left_anti").select(*KEYS, "_id")
+    lost = lost_ids.groupBy(*KEYS).agg(F.count("*").alias("lost"))
     new = current.join(previous, KEYS + ["_id"], "left_anti").groupBy(*KEYS).agg(F.count("*").alias("new"))
     ref_n = previous.groupBy(*KEYS).agg(F.count("*").alias("ref_n"))
     cur_n = current.groupBy(*KEYS).agg(F.count("*").alias("cur_n"))
-    counts = (
-        ref_n.join(cur_n, KEYS, "outer").join(lost, KEYS, "left").join(new, KEYS, "left")
-        .fillna(0, ["lost", "new"]).toPandas()
-    )
+    counts = ref_n.join(cur_n, KEYS, "outer").join(lost, KEYS, "left").join(new, KEYS, "left")
+
+    if state_cols:
+        history = rows.select(F.col(other).alias("_h_other"), F.col(axis).alias("_h_axis"), "_id", "_state")
+        justified = (
+            lost_ids.join(history, "_id")
+            .where((F.col(other) == F.col("_h_other")) & (F.col("_h_axis") < F.col(axis)))
+            .groupBy(*KEYS, "_id").agg((F.countDistinct("_state") > 1).cast("int").alias("_changed"))
+            .groupBy(*KEYS).agg(F.sum("_changed").alias("justified"))
+        )
+        counts = counts.join(justified, KEYS, "left")
+    else:
+        counts = counts.withColumn("justified", F.lit(None).cast("long"))
+
+    counts = counts.fillna(0, ["lost", "new"]).toPandas()
     counts["ids_lost_pct"] = counts["lost"] / counts["ref_n"]
     counts["ids_new_pct"] = counts["new"] / counts["cur_n"]
-    return counts[KEYS + ["ids_lost_pct", "ids_new_pct"]]
+    if state_cols:
+        justified_n = counts["justified"].fillna(0)
+        counts["ids_lost_justified_pct"] = justified_n / counts["ref_n"]
+        counts["ids_lost_unjustified_pct"] = (counts["lost"] - justified_n) / counts["ref_n"]
+    else:
+        counts["ids_lost_justified_pct"] = counts["ids_lost_unjustified_pct"] = None
+    counts["snapshot"] = counts["snapshot"].replace("", None)
+    return counts[KEYS + ID_COLUMNS]
